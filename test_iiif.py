@@ -542,5 +542,179 @@ class CurationIdlessMemberTest(IiifTestBase):
             self.assertIsNotNone(ref['object'].get('@id'))
 
 
+class SchemeToleranceTest(IiifTestBase):
+    """ The public site's scheme (http/https) can change over its lifetime
+        (server_url in config.ini) while a document's host, path and
+        json_id stay the same. Legacy documents written before such a move
+        may still carry their old-scheme @id forever (until next edited),
+        and Activities already published about them keep using whatever
+        scheme was current when they were published.
+        doc_is_as_eligible/doc_is_in_as/is_in_actstr/find_as_ref_id must
+        tolerate an http<->https scheme mismatch for a document's OWN url,
+        and nothing else (see jsonkeeper/subroutines.py
+        canonical_doc_url_variants) -- in particular the spoofed-Delete
+        protection (a copy of another document's body/@id) must still
+        hold, and a same-json_id @id on a different host or path must
+        still be rejected.
+
+        These tests simulate "the site used to be http, and has since
+        moved to https" by pointing cfg.serv_url() at https (so
+        canonical_doc_url_variants(json_id)'s primary form is https, and
+        the http form is the tolerated legacy variant), then seed legacy
+        documents/Activities carrying the old http @id directly via the
+        model, since the live API always writes the CURRENT scheme and so
+        can't produce them.
+    """
+
+    def setUp(self):
+        super().setUp()
+        # simulate: the site used to be http, and has since moved to https
+        self.app.cfg.cfg['server_url'] = 'https://localhost:5000'
+
+    def _api(self):
+        return '/{}'.format(self.app.cfg.api_path())
+
+    def _seed_doc(self, json_id, body, unlisted=False, token='t'):
+        from jsonkeeper.models import db, JSON_document
+        access_token = 'free:{}'.format(token) if token else ''
+        doc = JSON_document(id=json_id, access_token=access_token,
+                            unlisted=unlisted, is_json_ld=True,
+                            json_string=json.dumps(body))
+        db.session.add(doc)
+        db.session.commit()
+        return doc
+
+    def _seed_create_activity(self, obj):
+        from jsonkeeper.subroutines import (get_as_ordered_collection,
+                                            get_new_as_ordered_collection_page)
+        from jsonkeeper.models import db
+        from util.activity_stream import ActivityBuilder
+        with self.app.test_request_context():
+            col = get_as_ordered_collection()
+            page = get_new_as_ordered_collection_page()
+            page.add(ActivityBuilder.build_create(obj))
+            col.add(page)
+            db.session.commit()
+
+    def _legacy_curation(self, json_id):
+        from jsonkeeper.subroutines import canonical_doc_url
+        with self.app.test_request_context():
+            https_id = canonical_doc_url(json_id)
+        http_id = https_id.replace('https://', 'http://', 1)
+        src = load('curations/cur_p2.json')
+        src['@id'] = http_id
+        for idx, ran in enumerate(src['selections']):
+            ran['@id'] = '{}/range{}'.format(http_id, idx + 1)
+        return src, http_id
+
+    def _delete(self, json_id, token='t'):
+        headers = {'Accept': 'application/json'}
+        if token:
+            headers['X-Access-Token'] = token
+        return self.tc.delete('{}/{}'.format(self._api(), json_id),
+                              headers=headers)
+
+    def _patch_unlisted(self, json_id, value, token='t'):
+        headers = {'Accept': 'application/json',
+                   'Content-Type': 'application/json',
+                   'X-Access-Token': token}
+        path = '{}/{}/status'.format(self._api(), json_id)
+        return self.tc.patch(path, headers=headers,
+                             data=json.dumps({'unlisted': value}))
+
+    def test_legacy_http_curation_with_http_create_gets_matching_delete(self):
+        # (a) a JSON-LD curation stored with the http:// form of its
+        # canonical @id, with a Create in the AS using that same http @id
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        import uuid
+        json_id = str(uuid.uuid4())
+        cur, http_id = self._legacy_curation(json_id)
+        self._seed_doc(json_id, cur)
+        self._seed_create_activity({'@type': 'cr:Curation', '@id': http_id})
+
+        del_resp = self._delete(json_id)
+        self.assertEqual(del_resp.status_code, 200)
+
+        deletes = [a for a in self.as_items() if a['type'] == 'Delete']
+        self.assertEqual(len(deletes), 1)
+        self.assertEqual(deletes[0]['object']['@id'], http_id)
+
+    def test_legacy_http_curation_unlisted_to_listed_emits_create(self):
+        # (b) the same kind of doc, going from unlisted to listed, emits a
+        # Create (using its stored, http, @id)
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        import uuid
+        json_id = str(uuid.uuid4())
+        cur, http_id = self._legacy_curation(json_id)
+        self._seed_doc(json_id, cur, unlisted=True)
+
+        patch_resp = self._patch_unlisted(json_id, False)
+        self.assertEqual(patch_resp.status_code, 200)
+        self.assertEqual(patch_resp.get_json(force=True)['unlisted'], False)
+
+        creates = [a for a in self.as_items()
+                   if a['type'] == 'Create' and
+                   a['object'].get('@id') == http_id]
+        self.assertEqual(len(creates), 1)
+
+    def test_spoofed_copy_with_victim_http_or_https_id_emits_nothing(self):
+        # (c) copying a victim's body under a different id/token, whether
+        # the victim's @id is given in http or https form, must still not
+        # produce any Delete Activity for the victim
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        status, victim = self.post_ld(load('curations/cur_p2.json'),
+                                      token='foo')
+        self.assertEqual(status, 201)
+        victim_https_id = victim['@id']
+        victim_http_id = victim_https_id.replace('https://', 'http://', 1)
+
+        for n, victim_id in enumerate([victim_https_id, victim_http_id]):
+            copy_doc = {'@context': victim['@context'], '@id': victim_id,
+                        '@type': 'sc:Manifest', 'label': 'copy {}'.format(n)}
+            r = self.tc.post(self._api(),
+                             headers={'Accept': 'application/json',
+                                      'Content-Type': 'application/ld+json',
+                                      'X-Access-Token': 'evil{}'.format(n)},
+                             data=json.dumps(copy_doc))
+            self.assertEqual(r.status_code, 201)
+            copy_id = r.headers['Location'].rsplit('/', 1)[-1]
+
+            del_resp = self._delete(copy_id, token='evil{}'.format(n))
+            self.assertEqual(del_resp.status_code, 200)
+
+        deletes = [a for a in self.as_items() if a['type'] == 'Delete']
+        self.assertEqual(deletes, [])
+
+    def test_same_json_id_different_host_or_path_not_eligible(self):
+        # (d) an @id with a different host or path but the same json_id
+        # must not be treated as the document's own -- even if the AS
+        # happens to carry a matching (wrong-host/path) Create
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        import uuid
+        api = self.app.cfg.api_path()
+        for wrong_host, wrong_path in [('evil.example.com', api),
+                                       ('localhost:5000', 'other-path')]:
+            json_id = str(uuid.uuid4())
+            wrong_id = 'https://{}/{}/{}'.format(wrong_host, wrong_path,
+                                                 json_id)
+            cur, _ = self._legacy_curation(json_id)
+            cur['@id'] = wrong_id
+            for idx, ran in enumerate(cur['selections']):
+                ran['@id'] = '{}/range{}'.format(wrong_id, idx + 1)
+            self._seed_doc(json_id, cur)
+            self._seed_create_activity({'@type': 'cr:Curation',
+                                        '@id': wrong_id})
+
+            del_resp = self._delete(json_id)
+            self.assertEqual(del_resp.status_code, 200)
+
+        deletes = [a for a in self.as_items() if a['type'] == 'Delete']
+        self.assertEqual(deletes, [])
+
+
 if __name__ == '__main__':
     unittest.main()

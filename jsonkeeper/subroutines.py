@@ -83,6 +83,37 @@ def canonical_doc_url(json_id):
                          url_for('jk.api_json_id', json_id=json_id))
 
 
+def canonical_doc_url_variants(json_id):
+    """ Return the set of URLs that count as the document identified by
+        json_id's OWN canonical URL: canonical_doc_url(json_id), plus the
+        same URL with only its scheme swapped between http and https.
+
+        This JSONkeeper instance's public site can move between http and
+        https over its lifetime (server_url in config.ini changes) while
+        everything else about a document's URL -- host, path, json_id --
+        stays the same. A document written before such a move (and any
+        Activity already published about it) may still carry the @id it was
+        given under the OLD scheme; without this, such a perfectly
+        legitimate, never-since-touched document would stop being
+        recognised as its own canonical self the moment the site's scheme
+        changes.
+
+        Nothing else about the URL is relaxed: only the scheme is swapped,
+        never the host, path or json_id, so this can never be used to match
+        a *different* document (e.g. one with another json_id, or served
+        from another host) -- see doc_is_as_eligible, which is what actually
+        enforces "own" here.
+    """
+
+    canonical = canonical_doc_url(json_id)
+    variants = {canonical}
+    if canonical.startswith('http://'):
+        variants.add('https://' + canonical[len('http://'):])
+    elif canonical.startswith('https://'):
+        variants.add('http://' + canonical[len('https://'):])
+    return variants
+
+
 def expand_root_types(json_string):
     """ Expand json_string as JSON-LD and return its root element's @type as
         a list of full IRIs (mirrors the expansion handle_incoming_json_ld
@@ -205,9 +236,18 @@ def update_activity_stream_update(json_string, json_id, root_elem_types):
     db.session.commit()
 
 
-def update_activity_stream_delete(json_string, json_id):
+def update_activity_stream_delete(json_string, json_id, object_id=None):
     """ If configured, generate Activities for the update of the given JSON-LD
         document.
+
+        object_id, if given, overrides the @id used to build the Delete's
+        object instead of the one in json_string's own body (see
+        find_as_ref_id). The Activity Stream is append-only -- Activities
+        already published about a document are never rewritten -- so
+        crawlers may already know this document under an @id that no longer
+        matches what's currently stored for it (e.g. only in URL scheme,
+        see canonical_doc_url_variants); passing the @id the AS already used
+        keeps the Delete matching what crawlers actually indexed.
     """
 
     if not current_app.cfg.serve_as():
@@ -218,7 +258,8 @@ def update_activity_stream_delete(json_string, json_id):
 
     # Delete
     json_dict = json.loads(json_string)
-    update = ActivityBuilder.build_delete({'@id': json_dict['@id'],
+    doc_id = object_id or json_dict['@id']
+    update = ActivityBuilder.build_delete({'@id': doc_id,
                                            '@type': json_dict['@type']})
     page.add(update)
 
@@ -417,15 +458,20 @@ def patch_metadata(request, json_id):
         elif json_dict['unlisted'] == True:
             if json_doc.unlisted == False and \
                     current_app.cfg.serve_as() and \
-                    doc_is_in_as(json_id, json_doc):
+                    doc_is_as_eligible(json_id, json_doc):
                 # retrospectively set to unlisted, need to create a Delete
-                # Activity and hope that crawlers believe us. Only attempted
-                # when the document is genuinely in the AS (see
-                # doc_is_in_as) -- not merely AS-eligible -- so we never
-                # build a Delete for a document that was never Created (or
-                # Updated) in the first place.
-                update_activity_stream_delete(json_doc.json_string,
-                                              json_doc.id)
+                # Activity and hope that crawlers believe us. Only
+                # attempted when the document is genuinely referenced in
+                # the AS (see find_as_ref_id) -- not merely AS-eligible --
+                # so we never build a Delete for a document that was never
+                # Created (or Updated) in the first place, and, if it is
+                # referenced, we use the exact @id form the AS already used
+                # for it (which may differ from the current stored @id
+                # only by URL scheme -- see canonical_doc_url_variants).
+                as_ref_id = find_as_ref_id(json_id)
+                if as_ref_id:
+                    update_activity_stream_delete(json_doc.json_string,
+                                                  json_doc.id, as_ref_id)
             json_doc.unlisted = True
         db.session.commit()
         return Response(json.dumps(get_JSON_metadata_by_ID(json_id)))
@@ -644,15 +690,20 @@ def handle_delete_request(request, json_id):
                 json_doc.access_token == '':
             # Decide Activity Stream membership *before* deleting, and by
             # this document's own canonical id only (never by an @id read
-            # out of its body -- see doc_is_in_as).
-            in_as = current_app.cfg.serve_as() and \
-                doc_is_in_as(json_id, json_doc)
+            # out of its body -- see doc_is_as_eligible). If it's genuinely
+            # referenced, remember the exact @id form the AS already used
+            # for it (see find_as_ref_id) so the Delete matches what
+            # crawlers actually indexed.
+            as_ref_id = None
+            if current_app.cfg.serve_as() and \
+                    doc_is_as_eligible(json_id, json_doc):
+                as_ref_id = find_as_ref_id(json_id)
             # DB
             db.session.delete(json_doc)
             db.session.commit()
             # Activity Stream
-            if in_as:
-                update_activity_stream_delete(json_string, json_id)
+            if as_ref_id:
+                update_activity_stream_delete(json_string, json_id, as_ref_id)
             # Response
             resp = Response('')
             return add_CORS_headers(resp), 200
@@ -722,20 +773,28 @@ def handle_userdocs_request(request):
     return add_CORS_headers(resp), 200
 
 
-def is_in_actstr(json_id):
-    """ Return True if the document identified by json_id is referenced by
-        some Activity in the Activity Stream.
-
-        A document counts as referenced if some Create or Update Activity's
+def find_as_ref_id(json_id):
+    """ Return the exact @id string some Create or Update Activity's
         `object.@id`, or some Reference or Offer Activity's `origin.@id`,
-        equals this document's own canonical URL (built from json_id via
-        canonical_doc_url -- see there for why this, and never a value read
-        out of a document's stored body, is the only thing compared
-        against). The `origin` of a Reference/Offer Activity is always the
-        Curation that owns the referenced Range/Canvas, never the Range or
-        Canvas itself, so this only ever matches a Curation, which is the
-        only kind of document that currently produces Reference/Offer
+        uses in the Activity Stream for the document identified by json_id,
+        or None if no such Activity exists.
+
+        Matched against canonical_doc_url_variants(json_id) -- this
+        document's own canonical URL, allowing only for an http/https
+        scheme swap -- never against a value read out of a document's
+        stored body. The `origin` of a Reference/Offer Activity is always
+        the Curation that owns the referenced Range/Canvas, never the Range
+        or Canvas itself, so this only ever matches a Curation, which is
+        the only kind of document that currently produces Reference/Offer
         Activities.
+
+        The Activity Stream is append-only, so if multiple Activities match
+        (e.g. an old http Create and a newer https Update, published either
+        side of a site scheme change) the first one found is returned;
+        callers building a new Delete for this document should use exactly
+        this string (see update_activity_stream_delete's object_id) so it
+        matches what crawlers already indexed, rather than assume it
+        equals the document's current stored @id.
 
         This function only implements the "is it actually referenced"
         check; see doc_is_as_eligible / doc_is_in_as for the full Activity
@@ -743,7 +802,7 @@ def is_in_actstr(json_id):
         JSON-LD with a canonical (not externally supplied) @id.
     """
 
-    target = canonical_doc_url(json_id)
+    targets = {v.rstrip('/') for v in canonical_doc_url_variants(json_id)}
 
     coll_json = get_actstr_collection()
     if coll_json:
@@ -760,25 +819,38 @@ def is_in_actstr(json_id):
                     ref_id = (activity.get('object') or {}).get('@id')
                 elif activity.get('type') in ['Reference', 'Offer']:
                     ref_id = (activity.get('origin') or {}).get('@id')
-                if ref_id and ref_id.rstrip('/') == target.rstrip('/'):
-                    return True
-    return False
+                if ref_id and ref_id.rstrip('/') in targets:
+                    return ref_id
+    return None
+
+
+def is_in_actstr(json_id):
+    """ Return True if the document identified by json_id is referenced by
+        some Activity in the Activity Stream. See find_as_ref_id for the
+        matching rule.
+    """
+
+    return find_as_ref_id(json_id) is not None
 
 
 def doc_is_as_eligible(json_id, json_doc):
     """ Return True if the stored document json_doc (with id json_id) is the
         kind of document that could ever legitimately appear in the
         Activity Stream as itself: JSON-LD, whose stored @id is its own
-        canonical, server-assigned URL (see canonical_doc_url).
+        canonical, server-assigned URL, allowing only for an http/https
+        scheme swap (see canonical_doc_url_variants).
 
-        A stored @id can only equal the canonical URL if the document's type
-        was @id-rewritten when it was written (handle_incoming_json_ld
-        always overwrites @id for such types, so a client can't forge it).
-        Plain JSON documents, and JSON-LD documents of a type that isn't
-        @id-rewritten (e.g. a P3 Manifest, or a P2 Manifest with an external
-        @id JSONkeeper never took ownership of), are never eligible -- even
-        if their body happens to carry some @id (possibly copied from, or
-        forged to look like, another document's).
+        A stored @id can only equal one of these variants if the document's
+        type was @id-rewritten when it was written (handle_incoming_json_ld
+        always overwrites @id for such types, so a client can't forge it) --
+        and, for the scheme-swapped form specifically, only if it hasn't
+        been rewritten again since the site's scheme last changed (a write
+        always uses the CURRENT scheme). Plain JSON documents, and JSON-LD
+        documents of a type that isn't @id-rewritten (e.g. a P3 Manifest, or
+        a P2 Manifest with an external @id JSONkeeper never took ownership
+        of), are never eligible -- even if their body happens to carry some
+        @id (possibly copied from, or forged to look like, another
+        document's, and regardless of scheme).
 
         This does NOT check whether the document actually has any Activity
         in the stream (see is_in_actstr / doc_is_in_as for that).
@@ -790,8 +862,13 @@ def doc_is_as_eligible(json_id, json_doc):
         stored_dict = json.loads(json_doc.json_string)
     except (TypeError, ValueError):
         return False
-    return isinstance(stored_dict, dict) and \
-        stored_dict.get('@id') == canonical_doc_url(json_id)
+    if not isinstance(stored_dict, dict):
+        return False
+    stored_id = stored_dict.get('@id')
+    if not stored_id:
+        return False
+    variants = {v.rstrip('/') for v in canonical_doc_url_variants(json_id)}
+    return stored_id.rstrip('/') in variants
 
 
 def doc_is_in_as(json_id, json_doc):

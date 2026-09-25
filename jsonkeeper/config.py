@@ -149,7 +149,7 @@ class Cfg():
 
     def set_debug_config(self, id_rewrite, as_serve):
         cfg = {}
-        cfg['db_uri'] = 'sqlite://'
+        cfg['db_uri'] = os.environ.get('JK_TEST_DB_URI', 'sqlite://')
         cfg['server_url'] = 'http://localhost:5000'
         cfg['log_file'] = self._default_log_file()
         cfg['api_path'] = 'api'

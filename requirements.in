@@ -6,3 +6,4 @@ firebase-admin>=7.1
 apscheduler>=3.11,<4
 python-dateutil
 requests>=2.32
+psycopg2-binary>=2.9.10

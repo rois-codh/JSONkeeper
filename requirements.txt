@@ -114,6 +114,8 @@ protobuf==6.32.0
     #   googleapis-common-protos
     #   grpcio-status
     #   proto-plus
+psycopg2-binary==2.9.13
+    # via -r requirements.in
 pyasn1==0.6.1
     # via
     #   pyasn1-modules

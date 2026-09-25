@@ -35,6 +35,8 @@ class JkTestCase(unittest.TestCase):
             Read environment variables if set.
         """
 
+        from tests.db import reset_db
+        reset_db(os.environ.get('JK_TEST_DB_URI'))
         self.id_rewrite = True
         self.as_serve = True
         if os.environ.get('JK_ID_REWRITE'):
@@ -53,7 +55,8 @@ class JkTestCase(unittest.TestCase):
         """ Remove tmp directory set up for JSON storage.
         """
 
-        pass
+        from tests.db import dispose
+        dispose(self.app)
 
     def test_info_page_JSON(self):
         """ Test info page when client accepts application/json.

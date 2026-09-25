@@ -20,6 +20,8 @@ def load(rel):
 class IiifTestBase(unittest.TestCase):
 
     def setUp(self):
+        from tests.db import reset_db
+        reset_db(os.environ.get('JK_TEST_DB_URI'))
         self.id_rewrite = bool(int(os.environ.get('JK_ID_REWRITE', '1')))
         self.as_serve = bool(int(os.environ.get('JK_AS_SERVE', '1')))
         self.app = create_app(id_rewrite=self.id_rewrite,
@@ -32,6 +34,8 @@ class IiifTestBase(unittest.TestCase):
 
     def tearDown(self):
         self.ctx.pop()
+        from tests.db import dispose
+        dispose(self.app)
 
     def post_ld(self, doc, token='foo'):
         headers = {'Accept': 'application/json',
@@ -112,6 +116,53 @@ class GarbageTest(IiifTestBase):
         docs = self.tc.get(api + '/userdocs', headers={'X-Access-Token': 't'}
                            ).get_json(force=True)
         self.assertEqual(len(docs), 1)
+
+
+class PortabilityTest(IiifTestBase):
+
+    def test_long_access_token(self):
+        # access_token is String(255); PostgreSQL rejects longer values
+        api = '/{}'.format(self.app.cfg.api_path())
+        token = 't' * 600
+        resp = self.tc.post(api, headers={'Accept': 'application/json',
+                                          'Content-Type': 'application/json',
+                                          'X-Access-Token': token},
+                            data='{"a": 1}')
+        self.assertEqual(resp.status_code, 201)
+        docs = self.tc.get(api + '/userdocs',
+                           headers={'X-Access-Token': token}
+                           ).get_json(force=True)
+        self.assertEqual(len(docs), 1)
+
+    def test_status_timestamps_parse(self):
+        import datetime
+        api = '/{}'.format(self.app.cfg.api_path())
+        hdr = {'Accept': 'application/json',
+               'Content-Type': 'application/json',
+               'X-Access-Token': 'x'}
+        loc = self.tc.post(api, headers=hdr, data='{"a": 1}'
+                           ).headers['Location']
+        path = loc.split('localhost:5000', 1)[-1] + '/status'
+        meta = self.tc.get(path, headers={'Accept': 'application/json',
+                                          'X-Access-Token': 'x'}
+                           ).get_json(force=True)
+        datetime.datetime.fromisoformat(meta['created_at'])
+        self.tc.put(loc.split('localhost:5000', 1)[-1], headers=hdr,
+                    data='{"a": 2}')
+        meta = self.tc.get(path, headers={'Accept': 'application/json',
+                                          'X-Access-Token': 'x'}
+                           ).get_json(force=True)
+        self.assertIsNotNone(meta['updated_at'])
+
+    def test_delete_garbage_on_this_db(self):
+        # timezone-aware now() on PostgreSQL vs naive text on SQLite
+        from jsonkeeper.subroutines import delete_garbage
+        api = '/{}'.format(self.app.cfg.api_path())
+        self.tc.post(api, headers={'Accept': 'application/json',
+                                   'Content-Type': 'application/json'},
+                     data='{"a": 1}')
+        self.assertEqual(delete_garbage(3600), 0)
+        self.assertEqual(delete_garbage(-1), 1)
 
 
 if __name__ == '__main__':

@@ -165,6 +165,19 @@ class PortabilityTest(IiifTestBase):
         self.assertEqual(delete_garbage(-1), 1)
 
 
+class TableNameTest(IiifTestBase):
+
+    def test_table_name_matches_legacy_deployments(self):
+        # Legacy deployments (Flask-SQLAlchemy 2.x) created the table as
+        # "JSON_document"; PostgreSQL treats the quoted mixed-case name as
+        # distinct from json_document, so the name must stay identical.
+        from jsonkeeper.models import JSON_document
+        self.assertEqual(JSON_document.__tablename__, 'JSON_document')
+        from sqlalchemy import inspect
+        from jsonkeeper.models import db
+        self.assertIn('JSON_document', inspect(db.engine).get_table_names())
+
+
 class P3Test(IiifTestBase):
 
     def test_post_p3_manifest_as_jsonld(self):

@@ -23,7 +23,7 @@ A flask web application for storing JSON documents; with some special functions 
 ## Config
 section | key | default | explanation
 ------- | --- | ------- | -----------
-environment | db\_uri | sqlite:///keep.db | a [SQLAlchemy database URI](http://docs.sqlalchemy.org/en/latest/core/engines.html#database-urls). SQLite and PostgreSQL are supported (`postgresql://user:pass@host:5432/jsonkeeper`; driver included). On PostgreSQL, timestamps in `/status` and `/userdocs` include a UTC offset. For existing PostgreSQL databases created before this version, widen the `access_token` column:<br>`ALTER TABLE json_document ALTER COLUMN access_token TYPE text;`
+environment | db\_uri | sqlite:///keep.db | a [SQLAlchemy database URI](http://docs.sqlalchemy.org/en/latest/core/engines.html#database-urls). SQLite and PostgreSQL are supported (`postgresql://user:pass@host:5432/jsonkeeper`; driver included). On PostgreSQL, timestamps in `/status` and `/userdocs` include a UTC offset. For existing PostgreSQL databases created before this version, widen the `access_token` column:<br>`ALTER TABLE "JSON_document" ALTER COLUMN access_token TYPE text;`<br>(the table name must be double-quoted: PostgreSQL is case-sensitive for quoted identifiers, and the table was created as `JSON_document` by Flask-SQLAlchemy 2.x)
 &zwnj;      | server\_url | http://localhost:5000 | server URL beginning with the schema and ending with the TLD or port, without any path<br>(e.g. `http://ikeepjson.com` but not `http://sirtetris.com/jsonkeeper`)
 &zwnj;      | log\_file | /tmp/jk\_log.txt | file system path to the log file
 api         | api\_path | api | specifies the endpoint for API access<br>(e.g. `json` →  `http://ikeepjson.com/json` or `http://sirtetris.com/jsonkeeper/json`)

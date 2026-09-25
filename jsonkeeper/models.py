@@ -5,6 +5,7 @@ db = SQLAlchemy()
 
 
 class JSON_document(db.Model):
+    __tablename__ = 'JSON_document'
     id = db.Column(db.String(255), primary_key=True)
     access_token = db.Column(db.UnicodeText())
     unlisted = db.Column(db.Boolean, default=False)

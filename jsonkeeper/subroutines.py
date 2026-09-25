@@ -68,6 +68,35 @@ def acceptable_content_type(request):
     return False
 
 
+def canonical_doc_url(json_id):
+    """ Return this JSONkeeper instance's own canonical, server-assigned URL
+        for the document identified by json_id.
+
+        This is the only source of truth used to decide Activity Stream
+        membership (see is_in_actstr / doc_is_as_eligible / doc_is_in_as).
+        It is deliberately never read out of a document's own stored body:
+        a client fully controls that body and could set an @id to any
+        value, including another document's canonical URL.
+    """
+
+    return '{}{}'.format(current_app.cfg.serv_url(),
+                         url_for('jk.api_json_id', json_id=json_id))
+
+
+def expand_root_types(json_string):
+    """ Expand json_string as JSON-LD and return its root element's @type as
+        a list of full IRIs (mirrors the expansion handle_incoming_json_ld
+        performs on the way in). Returns [] if it can't be parsed/expanded.
+    """
+
+    try:
+        root_elem = json.loads(json_string, object_pairs_hook=OrderedDict)
+        expanded = jsonld.expand(root_elem)
+        return expanded[0]['@type']
+    except Exception:
+        return []
+
+
 def get_new_as_ordered_collection_page():
     """ Return a Activity Stream OrderedCollectionPage.
     """
@@ -219,9 +248,7 @@ def handle_incoming_json_ld(json_string, json_id):
         root_elem_types = expanded[0]['@type']
         if len(set(root_elem_types
                    ).intersection(set(current_app.cfg.id_types()))) > 0:
-            root_elem['@id'] = '{}{}'.format(current_app.cfg.serv_url(),
-                                             url_for('jk.api_json_id',
-                                                     json_id=json_id))
+            root_elem['@id'] = canonical_doc_url(json_id)
 
             # Special hardcoded custom behaviour for Curations here :F
             new_ranges = []
@@ -280,9 +307,7 @@ def _write_json__request_wrapper(request, given_id, access_token, unlisted):
     # 3. do response specific things
     resp = Response(json_string)
     if given_id is None:
-        location = '{}{}'.format(current_app.cfg.serv_url(),
-                                 url_for('jk.api_json_id', json_id=json_id))
-        resp.headers['Location'] = location
+        resp.headers['Location'] = canonical_doc_url(json_id)
     resp.headers['Content-Type'] = request.headers.get('Content-Type')
 
     return resp
@@ -371,35 +396,34 @@ def patch_metadata(request, json_id):
 
     if 'unlisted' in json_dict and json_dict['unlisted'] in [True, False]:
         json_doc = get_JSON_doc_by_ID(json_id)
-        # Only documents that actually made it into the Activity Stream (i.e.
-        # JSON-LD documents that got a resolvable, rewritten @id) are
-        # AS-eligible. Plain JSON documents and JSON-LD documents whose type
-        # isn't @id-rewritten (e.g. a P3 Manifest, which uses `id` instead of
-        # `@id`) never generated a Create Activity in the first place, so
-        # toggling `unlisted` on them must not try to build one now.
-        as_eligible = False
-        if json_doc.is_json_ld:
-            stored_dict = json.loads(json_doc.json_string)
-            as_eligible = isinstance(stored_dict, dict) and bool(
-                stored_dict.get('@id'))
         if json_dict['unlisted'] == False:
-            if json_doc.unlisted == True and as_eligible:
+            if json_doc.unlisted == True and \
+                    current_app.cfg.serve_as() and \
+                    doc_is_as_eligible(json_id, json_doc):
                 # retrospectively set to public, need to create a Create
-                # Activity to make the document visible to crawlers
+                # Activity to make the document visible to crawlers.
+                # Only attempted for documents that are actually AS-eligible
+                # (JSON-LD, with a canonical @id -- see doc_is_as_eligible);
+                # update_activity_stream_create itself still decides, from
+                # this document's *real* expanded types, whether its type is
+                # one that generates Activities at all (e.g. a Curation) --
+                # we don't fake that with the configured AS types like
+                # before, since that forced every eligible document through
+                # the Curation code path regardless of its actual type.
+                real_types = expand_root_types(json_doc.json_string)
                 update_activity_stream_create(json_doc.json_string,
-                                              json_doc.id,
-                                              current_app.cfg.as_types())
-                # NOTE: the thrid argument in above function call is a bit of a
-                #       hack. nice the document was already accepted into
-                #       JSONkeeper, instead of expanding the JSON-LD again and
-                #       checking it in update_activity_stream_create, we just
-                #       pass the list of JSON-LD types that the function checks
-                #       against
+                                              json_doc.id, real_types)
             json_doc.unlisted = False
         elif json_dict['unlisted'] == True:
-            if json_doc.unlisted == False and as_eligible:
+            if json_doc.unlisted == False and \
+                    current_app.cfg.serve_as() and \
+                    doc_is_in_as(json_id, json_doc):
                 # retrospectively set to unlisted, need to create a Delete
-                # Activity and hope that crawlers believe us
+                # Activity and hope that crawlers believe us. Only attempted
+                # when the document is genuinely in the AS (see
+                # doc_is_in_as) -- not merely AS-eligible -- so we never
+                # build a Delete for a document that was never Created (or
+                # Updated) in the first place.
                 update_activity_stream_delete(json_doc.json_string,
                                               json_doc.id)
             json_doc.unlisted = True
@@ -618,14 +642,16 @@ def handle_delete_request(request, json_id):
         json_doc = get_JSON_doc_by_ID(json_id)
         if json_doc.access_token == access_token or \
                 json_doc.access_token == '':
+            # Decide Activity Stream membership *before* deleting, and by
+            # this document's own canonical id only (never by an @id read
+            # out of its body -- see doc_is_in_as).
+            in_as = current_app.cfg.serve_as() and \
+                doc_is_in_as(json_id, json_doc)
             # DB
             db.session.delete(json_doc)
             db.session.commit()
             # Activity Stream
-            sth = json.loads(json_string)
-            if current_app.cfg.serve_as() and \
-                   type(sth) == dict and \
-                   is_in_actstr(sth.get('@id')):
+            if in_as:
                 update_activity_stream_delete(json_string, json_id)
             # Response
             resp = Response('')
@@ -696,21 +722,28 @@ def handle_userdocs_request(request):
     return add_CORS_headers(resp), 200
 
 
-def is_in_actstr(doc_id):
-    """ Return true if a document with doc_id is in the Activity Stream.
+def is_in_actstr(json_id):
+    """ Return True if the document identified by json_id is referenced by
+        some Activity in the Activity Stream.
 
-        doc_id is expected to be the (dereferenceable) @id of the document in
-        question. It is matched against Activities' object/origin @id by
-        comparing the last path segment (the JSON id), since that's what
-        Create's `object.@id` and Reference/Offer's `origin.@id` come down
-        to. Documents without a usable @id (doc_id falsy) can't be in the
-        Activity Stream, and Activities that don't carry the expected
-        object/origin @id are simply skipped instead of raising.
+        A document counts as referenced if some Create or Update Activity's
+        `object.@id`, or some Reference or Offer Activity's `origin.@id`,
+        equals this document's own canonical URL (built from json_id via
+        canonical_doc_url -- see there for why this, and never a value read
+        out of a document's stored body, is the only thing compared
+        against). The `origin` of a Reference/Offer Activity is always the
+        Curation that owns the referenced Range/Canvas, never the Range or
+        Canvas itself, so this only ever matches a Curation, which is the
+        only kind of document that currently produces Reference/Offer
+        Activities.
+
+        This function only implements the "is it actually referenced"
+        check; see doc_is_as_eligible / doc_is_in_as for the full Activity
+        Stream membership rule, which also requires the document to be
+        JSON-LD with a canonical (not externally supplied) @id.
     """
 
-    if not doc_id:
-        return False
-    target_id = doc_id.rstrip('/').split('/')[-1]
+    target = canonical_doc_url(json_id)
 
     coll_json = get_actstr_collection()
     if coll_json:
@@ -723,13 +756,56 @@ def is_in_actstr(doc_id):
             json_obj = json.loads(page.json_string)
             for activity in json_obj.get('orderedItems', []):
                 ref_id = None
-                if activity.get('type') == 'Create':
+                if activity.get('type') in ['Create', 'Update']:
                     ref_id = (activity.get('object') or {}).get('@id')
                 elif activity.get('type') in ['Reference', 'Offer']:
                     ref_id = (activity.get('origin') or {}).get('@id')
-                if ref_id and ref_id.rstrip('/').split('/')[-1] == target_id:
+                if ref_id and ref_id.rstrip('/') == target.rstrip('/'):
                     return True
     return False
+
+
+def doc_is_as_eligible(json_id, json_doc):
+    """ Return True if the stored document json_doc (with id json_id) is the
+        kind of document that could ever legitimately appear in the
+        Activity Stream as itself: JSON-LD, whose stored @id is its own
+        canonical, server-assigned URL (see canonical_doc_url).
+
+        A stored @id can only equal the canonical URL if the document's type
+        was @id-rewritten when it was written (handle_incoming_json_ld
+        always overwrites @id for such types, so a client can't forge it).
+        Plain JSON documents, and JSON-LD documents of a type that isn't
+        @id-rewritten (e.g. a P3 Manifest, or a P2 Manifest with an external
+        @id JSONkeeper never took ownership of), are never eligible -- even
+        if their body happens to carry some @id (possibly copied from, or
+        forged to look like, another document's).
+
+        This does NOT check whether the document actually has any Activity
+        in the stream (see is_in_actstr / doc_is_in_as for that).
+    """
+
+    if not json_doc.is_json_ld:
+        return False
+    try:
+        stored_dict = json.loads(json_doc.json_string)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(stored_dict, dict) and \
+        stored_dict.get('@id') == canonical_doc_url(json_id)
+
+
+def doc_is_in_as(json_id, json_doc):
+    """ Return True if the stored document json_doc (with id json_id) is
+        genuinely present in the Activity Stream: it is AS-eligible (see
+        doc_is_as_eligible) AND the Activity Stream actually references it
+        (see is_in_actstr).
+
+        This is the single rule used everywhere an Activity Stream
+        membership decision is made (DELETE, and PATCH .../status toggling
+        `unlisted` in either direction).
+    """
+
+    return doc_is_as_eligible(json_id, json_doc) and is_in_actstr(json_id)
 
 
 def remove_document_from_actstr(to_rem_id):

@@ -311,6 +311,191 @@ class DeleteAndStatusTest(IiifTestBase):
         meta = patch_resp.get_json(force=True)
         self.assertEqual(meta['unlisted'], False)
 
+        if self.as_serve:
+            # a P3 Manifest is never AS-eligible; none of the above may have
+            # touched the AS (it may not even exist yet)
+            coll_resp = self.tc.get('/{}'.format(self.app.cfg.as_coll_url()),
+                                    headers={'Accept': 'application/json'})
+            if coll_resp.status_code == 200:
+                self.assertEqual(self.as_items(), [])
+
+
+class ActivityStreamMembershipTest(IiifTestBase):
+    """ Activity Stream membership must be decided by one consistent rule
+        (see doc_is_as_eligible / doc_is_in_as in jsonkeeper/subroutines.py):
+        a document is only ever "in" the AS if it is JSON-LD, its *stored*
+        @id equals its own canonical, server-assigned URL, and the AS
+        actually references that canonical URL. In particular this must
+        never be decided by trusting an @id found inside a document's body,
+        since a client fully controls that body.
+    """
+
+    def _post(self, data, content_type, token='t'):
+        headers = {'Accept': 'application/json', 'Content-Type': content_type}
+        if token:
+            headers['X-Access-Token'] = token
+        return self.tc.post('/{}'.format(self.app.cfg.api_path()),
+                            headers=headers, data=data)
+
+    def _id_from_location(self, resp):
+        return resp.headers['Location'].rsplit('/', 1)[-1]
+
+    def _delete(self, json_id, token='t'):
+        headers = {'Accept': 'application/json'}
+        if token:
+            headers['X-Access-Token'] = token
+        return self.tc.delete('/{}/{}'.format(self.app.cfg.api_path(),
+                                              json_id),
+                              headers=headers)
+
+    def _patch_unlisted(self, json_id, value, token='t'):
+        headers = {'Accept': 'application/json',
+                   'Content-Type': 'application/json',
+                   'X-Access-Token': token}
+        path = '/{}/{}/status'.format(self.app.cfg.api_path(), json_id)
+        return self.tc.patch(path, headers=headers,
+                             data=json.dumps({'unlisted': value}))
+
+    def test_update_only_curation_still_gets_a_delete(self):
+        # Critical 1: a curation that entered the AS only via an Update
+        # (never a Create, because it was originally posted without an
+        # access token) must still produce a Delete Activity when deleted.
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        api = '/{}'.format(self.app.cfg.api_path())
+        # POST without a token: listed, but no Create (access_token == '')
+        r = self.tc.post(api, headers={'Accept': 'application/json',
+                                       'Content-Type': 'application/ld+json'},
+                         data=json.dumps(load('curations/cur_p2.json')))
+        self.assertEqual(r.status_code, 201)
+        json_id = self._id_from_location(r)
+        canonical_id = r.get_json(force=True)['@id']
+
+        # some other curation, just so AS pages already exist
+        self.post_ld(load('curations/cur_p2.json'), token='other')
+
+        # PUT with a token is allowed (stored token is ''); this is an
+        # Update, not a Create
+        r = self.tc.put('{}/{}'.format(api, json_id),
+                        headers={'Accept': 'application/json',
+                                 'Content-Type': 'application/ld+json',
+                                 'X-Access-Token': 'x'},
+                        data=r.data)
+        self.assertEqual(r.status_code, 200)
+        updates = [a for a in self.as_items()
+                   if a['type'] == 'Update' and
+                   a['object'].get('@id') == canonical_id]
+        self.assertEqual(len(updates), 1)
+
+        del_resp = self._delete(json_id, token='x')
+        self.assertEqual(del_resp.status_code, 200)
+        deletes = [a for a in self.as_items()
+                   if a['type'] == 'Delete' and
+                   a['object'].get('@id') == canonical_id]
+        self.assertEqual(len(deletes), 1)
+
+    def test_spoofed_copy_of_victim_id_deletes_without_touching_victim(self):
+        # Critical 2: posting a copy of a public curation's body under a
+        # different id/token, then deleting that copy, must not produce a
+        # Delete Activity for the *victim*'s @id.
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        status, victim = self.post_ld(load('curations/cur_p2.json'),
+                                      token='foo')
+        self.assertEqual(status, 201)
+
+        copy_doc = {'@context': victim['@context'], '@id': victim['@id'],
+                    '@type': 'sc:Manifest', 'label': 'copy'}
+        r = self._post(json.dumps(copy_doc), 'application/ld+json',
+                       token='evil')
+        self.assertEqual(r.status_code, 201)
+        copy_id = self._id_from_location(r)
+
+        del_resp = self._delete(copy_id, token='evil')
+        self.assertEqual(del_resp.status_code, 200)
+
+        deletes = [a for a in self.as_items() if a['type'] == 'Delete']
+        self.assertEqual(deletes, [])
+        # the victim curation is still there and still undeleted
+        get_resp = self.tc.get(
+            '/{}/{}'.format(self.app.cfg.api_path(),
+                            victim['@id'].rsplit('/', 1)[-1]),
+            headers={'Accept': 'application/json'})
+        self.assertEqual(get_resp.status_code, 200)
+
+    def test_plain_json_copy_of_curation_body_deletes_without_delete_activity(
+            self):
+        # a plain-JSON (not ld+json) copy of a curation's body, carrying the
+        # same @id, must not be treated as AS-eligible at all
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        status, victim = self.post_ld(load('curations/cur_p2.json'),
+                                      token='foo')
+        self.assertEqual(status, 201)
+
+        r = self._post(json.dumps(victim), 'application/json', token='evil')
+        self.assertEqual(r.status_code, 201)
+        copy_id = self._id_from_location(r)
+
+        del_resp = self._delete(copy_id, token='evil')
+        self.assertEqual(del_resp.status_code, 200)
+        self.assertEqual(
+            [a for a in self.as_items() if a['type'] == 'Delete'], [])
+
+    def test_patch_listed_on_external_id_p2_manifest_returns_200_no_as_change(
+            self):
+        # Important 3 (listed direction): a P2 sc:Manifest posted as
+        # ld+json with its own external @id (not @id-rewritten, since only
+        # Curations are in this deployment's id_rewrite_types) must not be
+        # forced through the Curation code path when listed.
+        api = '/{}'.format(self.app.cfg.api_path())
+        man = {'@context': 'http://iiif.io/api/presentation/2/context.json',
+               '@id': 'https://example.org/iiif/p2/manifest.json',
+               '@type': 'sc:Manifest', 'label': 'm', 'sequences': []}
+        r = self.tc.post(api, headers={'Accept': 'application/json',
+                                       'Content-Type': 'application/ld+json',
+                                       'X-Access-Token': 't',
+                                       'X-Unlisted': 'true'},
+                         data=json.dumps(man))
+        self.assertEqual(r.status_code, 201)
+        json_id = self._id_from_location(r)
+
+        patch_resp = self._patch_unlisted(json_id, False)
+        self.assertEqual(patch_resp.status_code, 200)
+        self.assertEqual(patch_resp.get_json(force=True)['unlisted'], False)
+
+        if self.as_serve:
+            coll_resp = self.tc.get('/{}'.format(self.app.cfg.as_coll_url()),
+                                    headers={'Accept': 'application/json'})
+            if coll_resp.status_code == 200:
+                self.assertEqual(self.as_items(), [])
+
+    def test_patch_unlisted_on_external_id_p2_manifest_no_delete(self):
+        # Important 3 (unlisted direction): the same document, patched to
+        # unlisted, must not emit a Delete for its external @id.
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        api = '/{}'.format(self.app.cfg.api_path())
+        man = {'@context': 'http://iiif.io/api/presentation/2/context.json',
+               '@id': 'https://example.org/iiif/p2/manifest.json',
+               '@type': 'sc:Manifest', 'label': 'm', 'sequences': []}
+        r = self.tc.post(api, headers={'Accept': 'application/json',
+                                       'Content-Type': 'application/ld+json',
+                                       'X-Access-Token': 't'},
+                         data=json.dumps(man))
+        self.assertEqual(r.status_code, 201)
+        json_id = self._id_from_location(r)
+
+        # a curation goes into the AS so it's not trivially empty
+        self.post_ld(load('curations/cur_p2.json'), token='other')
+
+        patch_resp = self._patch_unlisted(json_id, True)
+        self.assertEqual(patch_resp.status_code, 200)
+        self.assertEqual(patch_resp.get_json(force=True)['unlisted'], True)
+
+        deletes = [a for a in self.as_items() if a['type'] == 'Delete']
+        self.assertEqual(deletes, [])
+
 
 class P3Test(IiifTestBase):
 

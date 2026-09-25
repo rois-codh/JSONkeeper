@@ -236,18 +236,24 @@ def update_activity_stream_update(json_string, json_id, root_elem_types):
     db.session.commit()
 
 
-def update_activity_stream_delete(json_string, json_id, object_id=None):
+def update_activity_stream_delete(json_string, json_id, object_ids=None):
     """ If configured, generate Activities for the update of the given JSON-LD
         document.
 
-        object_id, if given, overrides the @id used to build the Delete's
-        object instead of the one in json_string's own body (see
-        find_as_ref_id). The Activity Stream is append-only -- Activities
-        already published about a document are never rewritten -- so
-        crawlers may already know this document under an @id that no longer
-        matches what's currently stored for it (e.g. only in URL scheme,
-        see canonical_doc_url_variants); passing the @id the AS already used
-        keeps the Delete matching what crawlers actually indexed.
+        object_ids, if given, is a list of @id strings to each build a
+        separate Delete Activity for, instead of a single one taken from
+        json_string's own body (see find_as_ref_ids). The Activity Stream is
+        append-only -- Activities already published about a document are
+        never rewritten -- so crawlers may already know this document under
+        more than one @id that no longer matches what's currently stored
+        for it (e.g. an old Create published before a site's URL scheme
+        changed, see canonical_doc_url_variants, followed by a newer Update
+        published after). Crawlers key their rows by the fetched document's
+        own @id and match a Delete's object.@id *exactly*, so emitting one
+        Delete per distinct form the AS actually used -- built the same way
+        (@id/@type) as any other Delete, so crawlers' own de-duplication
+        against previously seen Activities still applies per form -- lets
+        them drop every row for this document, not just the newest form's.
     """
 
     if not current_app.cfg.serve_as():
@@ -258,10 +264,11 @@ def update_activity_stream_delete(json_string, json_id, object_id=None):
 
     # Delete
     json_dict = json.loads(json_string)
-    doc_id = object_id or json_dict['@id']
-    update = ActivityBuilder.build_delete({'@id': doc_id,
-                                           '@type': json_dict['@type']})
-    page.add(update)
+    doc_ids = object_ids if object_ids else [json_dict['@id']]
+    for doc_id in doc_ids:
+        update = ActivityBuilder.build_delete({'@id': doc_id,
+                                               '@type': json_dict['@type']})
+        page.add(update)
 
     col.add(page)
     db.session.commit()
@@ -459,19 +466,20 @@ def patch_metadata(request, json_id):
             if json_doc.unlisted == False and \
                     current_app.cfg.serve_as() and \
                     doc_is_as_eligible(json_id, json_doc):
-                # retrospectively set to unlisted, need to create a Delete
-                # Activity and hope that crawlers believe us. Only
+                # retrospectively set to unlisted, need to create Delete
+                # Activities and hope that crawlers believe us. Only
                 # attempted when the document is genuinely referenced in
-                # the AS (see find_as_ref_id) -- not merely AS-eligible --
+                # the AS (see find_as_ref_ids) -- not merely AS-eligible --
                 # so we never build a Delete for a document that was never
-                # Created (or Updated) in the first place, and, if it is
-                # referenced, we use the exact @id form the AS already used
-                # for it (which may differ from the current stored @id
-                # only by URL scheme -- see canonical_doc_url_variants).
-                as_ref_id = find_as_ref_id(json_id)
-                if as_ref_id:
+                # Created (or Updated) in the first place; and, since more
+                # than one distinct @id form may be referenced (e.g. an old
+                # Create plus a newer Update straddling a site URL scheme
+                # change -- see canonical_doc_url_variants), we emit one
+                # Delete per form the AS actually used, not just one.
+                as_ref_ids = find_as_ref_ids(json_id)
+                if as_ref_ids:
                     update_activity_stream_delete(json_doc.json_string,
-                                                  json_doc.id, as_ref_id)
+                                                  json_doc.id, as_ref_ids)
             json_doc.unlisted = True
         db.session.commit()
         return Response(json.dumps(get_JSON_metadata_by_ID(json_id)))
@@ -691,19 +699,20 @@ def handle_delete_request(request, json_id):
             # Decide Activity Stream membership *before* deleting, and by
             # this document's own canonical id only (never by an @id read
             # out of its body -- see doc_is_as_eligible). If it's genuinely
-            # referenced, remember the exact @id form the AS already used
-            # for it (see find_as_ref_id) so the Delete matches what
+            # referenced, remember every distinct @id form the AS already
+            # used for it (see find_as_ref_ids) so each Delete matches what
             # crawlers actually indexed.
-            as_ref_id = None
+            as_ref_ids = []
             if current_app.cfg.serve_as() and \
                     doc_is_as_eligible(json_id, json_doc):
-                as_ref_id = find_as_ref_id(json_id)
+                as_ref_ids = find_as_ref_ids(json_id)
             # DB
             db.session.delete(json_doc)
             db.session.commit()
             # Activity Stream
-            if as_ref_id:
-                update_activity_stream_delete(json_string, json_id, as_ref_id)
+            if as_ref_ids:
+                update_activity_stream_delete(json_string, json_id,
+                                              as_ref_ids)
             # Response
             resp = Response('')
             return add_CORS_headers(resp), 200
@@ -773,11 +782,11 @@ def handle_userdocs_request(request):
     return add_CORS_headers(resp), 200
 
 
-def find_as_ref_id(json_id):
-    """ Return the exact @id string some Create or Update Activity's
-        `object.@id`, or some Reference or Offer Activity's `origin.@id`,
-        uses in the Activity Stream for the document identified by json_id,
-        or None if no such Activity exists.
+def find_as_ref_ids(json_id):
+    """ Return every distinct @id string that some Create or Update
+        Activity's `object.@id`, or some Reference or Offer Activity's
+        `origin.@id`, uses in the Activity Stream to refer to the document
+        identified by json_id. Returns [] if no such Activity exists.
 
         Matched against canonical_doc_url_variants(json_id) -- this
         document's own canonical URL, allowing only for an http/https
@@ -788,21 +797,34 @@ def find_as_ref_id(json_id):
         the only kind of document that currently produces Reference/Offer
         Activities.
 
-        The Activity Stream is append-only, so if multiple Activities match
-        (e.g. an old http Create and a newer https Update, published either
-        side of a site scheme change) the first one found is returned;
-        callers building a new Delete for this document should use exactly
-        this string (see update_activity_stream_delete's object_id) so it
-        matches what crawlers already indexed, rather than assume it
-        equals the document's current stored @id.
+        The Activity Stream is append-only, and get_actstr_collection_pages()
+        has no defined order (page storage ids are random uuid4s), so more
+        than one distinct form can legitimately exist for the same document
+        -- e.g. an old http Create published before a site scheme change,
+        followed by a newer https Update published after one, or after the
+        document was otherwise re-PUT. Crawlers key their own rows by the
+        fetched document's @id and match a Delete's object.@id *exactly*
+        (some also de-duplicate whole Activity objects they've already
+        seen), so a caller building a new Delete for this document should
+        emit one for *every* string this function returns (see
+        update_activity_stream_delete's object_ids), or a form that stopped
+        being used would linger as an orphan -- or, worse, stay searchable
+        after the document is actually gone.
 
-        This function only implements the "is it actually referenced"
-        check; see doc_is_as_eligible / doc_is_in_as for the full Activity
-        Stream membership rule, which also requires the document to be
-        JSON-LD with a canonical (not externally supplied) @id.
+        Ids are returned exactly as found in the Activity Stream (no
+        normalisation), in the order first encountered while scanning
+        pages, deduplicated.
+
+        This function only implements the "which forms are actually
+        referenced" check; see doc_is_as_eligible / doc_is_in_as for the
+        full Activity Stream membership rule, which also requires the
+        document to be JSON-LD with a canonical (not externally supplied)
+        @id.
     """
 
     targets = {v.rstrip('/') for v in canonical_doc_url_variants(json_id)}
+    found = []
+    seen = set()
 
     coll_json = get_actstr_collection()
     if coll_json:
@@ -819,18 +841,20 @@ def find_as_ref_id(json_id):
                     ref_id = (activity.get('object') or {}).get('@id')
                 elif activity.get('type') in ['Reference', 'Offer']:
                     ref_id = (activity.get('origin') or {}).get('@id')
-                if ref_id and ref_id.rstrip('/') in targets:
-                    return ref_id
-    return None
+                if ref_id and ref_id.rstrip('/') in targets and \
+                        ref_id not in seen:
+                    seen.add(ref_id)
+                    found.append(ref_id)
+    return found
 
 
 def is_in_actstr(json_id):
     """ Return True if the document identified by json_id is referenced by
-        some Activity in the Activity Stream. See find_as_ref_id for the
+        some Activity in the Activity Stream. See find_as_ref_ids for the
         matching rule.
     """
 
-    return find_as_ref_id(json_id) is not None
+    return bool(find_as_ref_ids(json_id))
 
 
 def doc_is_as_eligible(json_id, json_doc):

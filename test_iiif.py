@@ -549,7 +549,7 @@ class SchemeToleranceTest(IiifTestBase):
         may still carry their old-scheme @id forever (until next edited),
         and Activities already published about them keep using whatever
         scheme was current when they were published.
-        doc_is_as_eligible/doc_is_in_as/is_in_actstr/find_as_ref_id must
+        doc_is_as_eligible/doc_is_in_as/is_in_actstr/find_as_ref_ids must
         tolerate an http<->https scheme mismatch for a document's OWN url,
         and nothing else (see jsonkeeper/subroutines.py
         canonical_doc_url_variants) -- in particular the spoofed-Delete
@@ -584,7 +584,7 @@ class SchemeToleranceTest(IiifTestBase):
         db.session.commit()
         return doc
 
-    def _seed_create_activity(self, obj):
+    def _seed_activity(self, builder_name, obj):
         from jsonkeeper.subroutines import (get_as_ordered_collection,
                                             get_new_as_ordered_collection_page)
         from jsonkeeper.models import db
@@ -592,20 +592,33 @@ class SchemeToleranceTest(IiifTestBase):
         with self.app.test_request_context():
             col = get_as_ordered_collection()
             page = get_new_as_ordered_collection_page()
-            page.add(ActivityBuilder.build_create(obj))
+            builder = getattr(ActivityBuilder, builder_name)
+            page.add(builder(obj))
             col.add(page)
             db.session.commit()
 
-    def _legacy_curation(self, json_id):
+    def _seed_create_activity(self, obj):
+        self._seed_activity('build_create', obj)
+
+    def _seed_update_activity(self, obj):
+        self._seed_activity('build_update', obj)
+
+    def _canonical_https_id(self, json_id):
         from jsonkeeper.subroutines import canonical_doc_url
         with self.app.test_request_context():
-            https_id = canonical_doc_url(json_id)
-        http_id = https_id.replace('https://', 'http://', 1)
+            return canonical_doc_url(json_id)
+
+    def _curation_with_id(self, doc_id):
         src = load('curations/cur_p2.json')
-        src['@id'] = http_id
+        src['@id'] = doc_id
         for idx, ran in enumerate(src['selections']):
-            ran['@id'] = '{}/range{}'.format(http_id, idx + 1)
-        return src, http_id
+            ran['@id'] = '{}/range{}'.format(doc_id, idx + 1)
+        return src
+
+    def _legacy_curation(self, json_id):
+        https_id = self._canonical_https_id(json_id)
+        http_id = https_id.replace('https://', 'http://', 1)
+        return self._curation_with_id(http_id), http_id
 
     def _delete(self, json_id, token='t'):
         headers = {'Accept': 'application/json'}
@@ -714,6 +727,62 @@ class SchemeToleranceTest(IiifTestBase):
 
         deletes = [a for a in self.as_items() if a['type'] == 'Delete']
         self.assertEqual(deletes, [])
+
+    def test_delete_emits_a_delete_for_every_as_form_of_the_id(self):
+        # (e) the AS is append-only: an old http Create can be followed by
+        # a newer https Update for the same document (e.g. it was PUT after
+        # the site moved to https, which rewrites the *stored* @id to
+        # https, while the earlier Create still says http). DELETE must
+        # emit one Delete per distinct form the AS actually used -- not
+        # just the one matching the current stored @id -- since crawlers
+        # key rows by the exact @id they fetched and match Deletes exactly.
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        import uuid
+        json_id = str(uuid.uuid4())
+        https_id = self._canonical_https_id(json_id)
+        http_id = https_id.replace('https://', 'http://', 1)
+
+        # stored @id is the CURRENT (https) form, as if re-PUT after the
+        # site moved
+        self._seed_doc(json_id, self._curation_with_id(https_id))
+        # the AS still has the old http Create plus a newer https Update
+        self._seed_create_activity({'@type': 'cr:Curation', '@id': http_id})
+        self._seed_update_activity({'@type': 'cr:Curation',
+                                    '@id': https_id})
+
+        del_resp = self._delete(json_id)
+        self.assertEqual(del_resp.status_code, 200)
+
+        deletes = [a for a in self.as_items() if a['type'] == 'Delete']
+        delete_ids = [d['object']['@id'] for d in deletes]
+        self.assertEqual(sorted(delete_ids), sorted([http_id, https_id]))
+        # exactly one Delete per form, no duplicates
+        self.assertEqual(len(delete_ids), len(set(delete_ids)))
+
+    def test_patch_unlisted_emits_a_delete_for_every_as_form_of_the_id(self):
+        # (f) same as (e), but via PATCH .../status {"unlisted": true}
+        # instead of DELETE
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        import uuid
+        json_id = str(uuid.uuid4())
+        https_id = self._canonical_https_id(json_id)
+        http_id = https_id.replace('https://', 'http://', 1)
+
+        self._seed_doc(json_id, self._curation_with_id(https_id))
+        self._seed_create_activity({'@type': 'cr:Curation', '@id': http_id})
+        self._seed_update_activity({'@type': 'cr:Curation',
+                                    '@id': https_id})
+
+        patch_resp = self._patch_unlisted(json_id, True)
+        self.assertEqual(patch_resp.status_code, 200)
+        self.assertEqual(patch_resp.get_json(force=True)['unlisted'], True)
+
+        deletes = [a for a in self.as_items() if a['type'] == 'Delete']
+        delete_ids = [d['object']['@id'] for d in deletes]
+        self.assertEqual(sorted(delete_ids), sorted([http_id, https_id]))
+        self.assertEqual(len(delete_ids), len(set(delete_ids)))
 
 
 if __name__ == '__main__':

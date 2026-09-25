@@ -1,0 +1,12 @@
+{
+  "@context": ["http://iiif.io/api/presentation/2/context.json", "http://codh.rois.ac.jp/iiif/curation/1/context.json"],
+  "@id": "https://example.org/jk/api/cur-p3w", "@type": "cr:Curation", "label": "Curation referencing P3",
+  "metadata": [{"label": "テーマ", "value": "鳥"}],
+  "selections": [{
+    "@id": "https://example.org/jk/api/cur-p3w/range1", "@type": "sc:Range", "label": "Manual curation",
+    "members": [
+      {"@id": "https://example.org/iiif/p3/canvas/1#xywh=1,1,10,10", "@type": "sc:Canvas", "label": "eye crop", "metadata": [{"label": "tag", "value": "eye"}]}
+    ],
+    "within": {"id": "https://example.org/iiif/p3/manifest.json", "type": "Manifest"}
+  }]
+}

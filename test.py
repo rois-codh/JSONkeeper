@@ -43,6 +43,8 @@ class JkTestCase(unittest.TestCase):
             self.as_serve = bool(int(os.environ.get('JK_AS_SERVE')))
         app = create_app(id_rewrite=self.id_rewrite, as_serve=self.as_serve)
         self.app = app
+        from tests.offline_loader import install
+        install()
         # ↓ Temporary "fix" for https://github.com/pallets/flask/issues/2549
         self.app.config['JSONIFY_PRETTYPRINT_REGULAR'] = False
         self.tc = app.test_client()

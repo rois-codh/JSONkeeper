@@ -62,7 +62,7 @@ def acceptable_content_type(request):
         more characters that can be anything except for the forward slash "/".
     """
 
-    patt = re.compile('^application/([^/]+\+)?json$')
+    patt = re.compile(r'^application/([^/]+\+)?json$')
     if patt.match(request.headers.get('Content-Type')):
         return True
     return False

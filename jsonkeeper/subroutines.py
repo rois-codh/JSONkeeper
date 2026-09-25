@@ -463,7 +463,9 @@ def get_access_token(request):
             decoded_token = firebase_auth.verify_id_token(id_token)
             uid = decoded_token['uid']
             access_token = '{}{}'.format(frbs_prefix, uid)
-        except:
+        except Exception as e:
+            log('Firebase verify_id_token failed: {}: {}'.format(
+                type(e).__name__, e))
             access_token = False
     elif 'X-Access-Token' in request.headers:
         access_token = '{}{}'.format(free_prefix,

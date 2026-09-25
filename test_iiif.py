@@ -178,6 +178,31 @@ class TableNameTest(IiifTestBase):
         self.assertIn('JSON_document', inspect(db.engine).get_table_names())
 
 
+class FirebaseLogTest(IiifTestBase):
+
+    def test_verify_id_token_failure_is_logged(self):
+        # Firebase initialisation itself needs real credentials, which we
+        # don't have offline, so we only patch cfg.use_frbs() (the one
+        # condition get_access_token checks) and the verify_id_token call
+        # it makes, rather than enabling Firebase for the whole test app.
+        from unittest.mock import patch
+        from flask import request
+        from jsonkeeper.subroutines import get_access_token, firebase_auth
+
+        self.app.cfg.cfg['use_firebase'] = True
+        log_path = self.app.cfg.log_file()
+
+        with patch.object(firebase_auth, 'verify_id_token',
+                          side_effect=ValueError('bad')):
+            with self.app.test_request_context(
+                    headers={'X-Firebase-ID-Token': 'sometoken'}):
+                self.assertFalse(get_access_token(request))
+
+        with open(log_path) as f:
+            self.assertIn('Firebase verify_id_token failed: ValueError: bad',
+                          f.read())
+
+
 class P3Test(IiifTestBase):
 
     def test_post_p3_manifest_as_jsonld(self):

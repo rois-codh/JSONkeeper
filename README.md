@@ -153,6 +153,8 @@ and a [POST](https://github.com/IllDepence/JSONkeeper/blob/master/README.md#crea
 
 Special behaviour is defined for `http://codh.rois.ac.jp/iiif/curation/1#Curation`. `http://iiif.io/api/presentation/2#Range` nodes within the Curation also are assigned a dereferencable `@id`.
 
+JSON-LD 1.1 documents such as IIIF Presentation 3 Manifests are accepted. Curations may reference P3 Manifests; `within` may use `@id`/`@type` or `id`/`type`.
+
 ## Activity Stream
 JSON­keeper can be configured to serve an [Activity Stream](https://www.w3.org/TR/activitystreams-core/) that implements the [IIIF Change Discovery API 0.1](https://iiif.io/api/discovery/0.1/) at [conformance level 2](https://iiif.io/api/discovery/0.1/#level-2-complete-change-list). This means a complete change list for respective JSON-LD documents is generated, allowing other applications to stay in sync with JSON­keeper in an effective manner.
 

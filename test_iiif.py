@@ -165,5 +165,35 @@ class PortabilityTest(IiifTestBase):
         self.assertEqual(delete_garbage(-1), 1)
 
 
+class P3Test(IiifTestBase):
+
+    def test_post_p3_manifest_as_jsonld(self):
+        status, body = self.post_ld(load('iiif/manifest_p3.json'))
+        self.assertEqual(status, 201)
+        self.assertEqual(body['type'], 'Manifest')
+        self.assertEqual(body['id'],
+                         'https://example.org/iiif/p3/manifest.json')
+
+    def test_curation_referencing_p3_manifest(self):
+        status, body = self.post_ld(load('curations/cur_p3.json'))
+        self.assertEqual(status, 201)
+        if not self.as_serve:
+            return
+        items = self.as_items()
+        refs = [a for a in items if a['type'] == 'Reference']
+        self.assertEqual(len(refs), 3)
+        self.assertEqual({r['object']['within']['@id'] for r in refs},
+                         {'https://example.org/iiif/p3/manifest.json'})
+
+    def test_within_p3_style_object(self):
+        status, body = self.post_ld(load('curations/cur_p3_within_id.json'))
+        self.assertEqual(status, 201)
+        if not self.as_serve:
+            return
+        offer = [a for a in self.as_items() if a['type'] == 'Offer'][0]
+        self.assertEqual(offer['target']['@id'],
+                         'https://example.org/iiif/p3/manifest.json')
+
+
 if __name__ == '__main__':
     unittest.main()

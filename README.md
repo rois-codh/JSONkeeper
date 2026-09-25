@@ -14,7 +14,7 @@ A flask web application for storing JSON documents; with some special functions 
 [Support](#support)
 
 ## Setup
-* create virtual environment: `$ python3 -m venv venv`
+* create virtual environment (Python 3.12 required): `$ python3.12 -m venv venv`
 * activate virtual environment: `$ source venv/bin/activate`
 * ensure up to date pip version: `pip install --upgrade pip`
 * install requirements: `$ pip install -r requirements.txt`
@@ -65,9 +65,14 @@ activity\_stream | collection\_endpoint | `None` | path under which an [Activity
 ## Test
 * if you make changes to the code, basic testing can be done with
 
-        $ flake8 *.py jsonkeeper/*.py util/*.py
         $ source venv/bin/activate
+        $ pip install -r requirements-dev.txt
+        $ flake8 *.py jsonkeeper/*.py util/*.py
         $ ./tests.sh
+
+  the test suite (`tests.sh`) does not need internet access: JSON-LD contexts
+  used by the tests are served from local fixture files (see
+  `tests/offline_loader.py`).
 
 ## Usage examples
 ### Create

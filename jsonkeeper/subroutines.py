@@ -747,45 +747,42 @@ def remove_document_from_actstr(to_rem_id):
     return False
 
 
+def delete_garbage(max_age_seconds):
+    """ Delete documents without access restriction that are older than
+        max_age_seconds. Must run inside an app context. Returns the number
+        of deleted documents.
+    """
+
+    from sqlalchemy import select
+    from sqlalchemy.sql import func
+    current_db_time = db.session.execute(select(func.now())).scalar_one()
+    if isinstance(current_db_time, str):  # SQLite returns text
+        current_db_time = datetime.datetime.fromisoformat(current_db_time)
+    garbage = []
+    for doc in JSON_document.query.filter_by(access_token='').all():
+        doc_db_time = doc.updated_at or doc.created_at
+        age = (current_db_time - doc_db_time).total_seconds()
+        if age > max_age_seconds:
+            garbage.append(doc)
+    for doc in garbage:
+        db.session.delete(doc)
+    db.session.commit()
+    return len(garbage)
+
+
 def collect_garbage():
     """ Delete old documents without access restriction.
 
         This function does not run inside the normal JSONkeeper app context
-        (because it is not triggered by a web request) and "therefore" looks a
-        bit messy, has imports inside it, etc.
+        (because it is not triggered by a web request), so it sets one up.
     """
 
-    # make DB accessible
     from flask import Flask
+    from jsonkeeper.config import Cfg
     app = Flask(__name__)
+    cfg = Cfg()
+    app.config['SQLALCHEMY_DATABASE_URI'] = cfg.db_uri()
+    app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+    db.init_app(app)
     with app.app_context():
-        from jsonkeeper.models import db, JSON_document
-        from jsonkeeper.config import Cfg
-        from sqlalchemy import select
-        from sqlalchemy.sql import func
-        cfg = Cfg()
-        app.config['SQLALCHEMY_DATABASE_URI'] = cfg.db_uri()
-        app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-        db.init_app(app)
-
-        # surely not the cleanest way to get the current DB time
-        sel = select([func.now()])
-        resultproxy = db.session.connection().execute(sel)
-        for rowproxy in resultproxy:
-            for tup in rowproxy.items():
-                current_db_time = tup[1]
-
-        # what we're actually here for
-        docs = JSON_document.query.filter_by(access_token='').all()
-        garbage = []
-        for doc in docs:
-            if doc.updated_at:
-                doc_db_time = doc.updated_at
-            else:
-                doc_db_time = doc.created_at
-            age = (current_db_time - doc_db_time).total_seconds()
-            if age > cfg.garbage_collection_age():
-                garbage.append(doc)
-        for doc in garbage:
-            db.session.delete(doc)
-            db.session.commit()
+        delete_garbage(cfg.garbage_collection_age())

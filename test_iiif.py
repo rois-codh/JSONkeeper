@@ -98,5 +98,21 @@ class P2CurationTest(IiifTestBase):
         self.assertEqual(resp.status_code, 404)
 
 
+class GarbageTest(IiifTestBase):
+
+    def test_delete_garbage_removes_only_unprotected(self):
+        from jsonkeeper.subroutines import delete_garbage
+        api = '/{}'.format(self.app.cfg.api_path())
+        hdr = {'Accept': 'application/json',
+               'Content-Type': 'application/json'}
+        self.tc.post(api, headers=hdr, data='{"a": 1}')
+        self.tc.post(api, headers={**hdr, 'X-Access-Token': 't'},
+                     data='{"b": 2}')
+        self.assertEqual(delete_garbage(-1), 1)
+        docs = self.tc.get(api + '/userdocs', headers={'X-Access-Token': 't'}
+                           ).get_json(force=True)
+        self.assertEqual(len(docs), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -75,7 +75,13 @@ class Curation():
                     if type(can) == str:
                         cnvss.append((man_id, can))
                     else:
-                        cnvss.append((man_id, _id_of(can)))
+                        can_id = _id_of(can)
+                        if can_id:
+                            cnvss.append((man_id, can_id))
+                        else:
+                            print(('WARNING: Skipping a Curation member witho'
+                                   'ut an id/@id.\n>>> {}'
+                                   '').format(json.dumps(can)))
         return cnvss
 
     def get_range_summary(self):

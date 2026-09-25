@@ -342,5 +342,20 @@ class P3Test(IiifTestBase):
                          'https://example.org/iiif/p3/manifest.json')
 
 
+class CurationIdlessMemberTest(IiifTestBase):
+
+    def test_idless_member_yields_no_null_reference(self):
+        status, _ = self.post_ld(load('curations/cur_p2_idless_member.json'))
+        self.assertEqual(status, 201)
+        if not self.as_serve:
+            return
+        items = self.as_items()
+        refs = [a for a in items if a['type'] == 'Reference']
+        # only the one member that has an @id produces a Reference
+        self.assertEqual(len(refs), 1)
+        for ref in refs:
+            self.assertIsNotNone(ref['object'].get('@id'))
+
+
 if __name__ == '__main__':
     unittest.main()

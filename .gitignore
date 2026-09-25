@@ -4,6 +4,7 @@ venv
 *.pyc
 __pycache__
 firebase-adminsdk.json
+*firebase-adminsdk*.json
 gunicorn_config.py
 config.ini
 .venv/

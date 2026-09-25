@@ -78,7 +78,8 @@ activity\_stream | collection\_endpoint | `None` | path under which an [Activity
   `JK_TEST_DB_URI` to a PostgreSQL URI, e.g.
   `$ JK_TEST_DB_URI=postgresql+psycopg2://user:pass@localhost:5432/jsonkeeper_test ./tests.sh`
   (the target database's `public` schema is dropped and recreated before
-  each test)
+  each test; the suite refuses to run unless the database name ends with
+  `_test`)
 
 ## Usage examples
 ### Create

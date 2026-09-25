@@ -203,6 +203,115 @@ class FirebaseLogTest(IiifTestBase):
                           f.read())
 
 
+class DeleteAndStatusTest(IiifTestBase):
+
+    def _post(self, data, content_type, token='t'):
+        headers = {'Accept': 'application/json', 'Content-Type': content_type}
+        if token:
+            headers['X-Access-Token'] = token
+        return self.tc.post('/{}'.format(self.app.cfg.api_path()),
+                            headers=headers, data=data)
+
+    def _id_from_location(self, resp):
+        return resp.headers['Location'].rsplit('/', 1)[-1]
+
+    def _delete(self, json_id, token='t'):
+        headers = {'Accept': 'application/json'}
+        if token:
+            headers['X-Access-Token'] = token
+        return self.tc.delete('/{}/{}'.format(self.app.cfg.api_path(),
+                                              json_id),
+                              headers=headers)
+
+    def _patch_unlisted(self, json_id, value, token='t'):
+        headers = {'Accept': 'application/json',
+                   'Content-Type': 'application/json',
+                   'X-Access-Token': token}
+        path = '/{}/{}/status'.format(self.app.cfg.api_path(), json_id)
+        return self.tc.patch(path, headers=headers,
+                             data=json.dumps({'unlisted': value}))
+
+    def test_delete_p3_manifest_returns_200_no_delete_activity(self):
+        # A P3 Manifest is stored as JSON-LD but keeps its own `id` (not
+        # rewritten to a local `@id`), so it's never AS-eligible.
+        resp = self._post(json.dumps(load('iiif/manifest_p3.json')),
+                          'application/ld+json')
+        self.assertEqual(resp.status_code, 201)
+        json_id = self._id_from_location(resp)
+
+        del_resp = self._delete(json_id)
+        self.assertEqual(del_resp.status_code, 200)
+
+        if self.as_serve:
+            # nothing ever went into the AS in this test, so it may not even
+            # exist yet -- either way there must be no Delete Activity
+            coll_resp = self.tc.get('/{}'.format(self.app.cfg.as_coll_url()),
+                                    headers={'Accept': 'application/json'})
+            if coll_resp.status_code == 200:
+                items = self.as_items()
+                self.assertEqual(
+                    [a for a in items if a['type'] == 'Delete'], [])
+
+    def test_delete_plain_json_doc_returns_200(self):
+        resp = self._post('{"a": 1}', 'application/json')
+        self.assertEqual(resp.status_code, 201)
+        json_id = self._id_from_location(resp)
+
+        del_resp = self._delete(json_id)
+        self.assertEqual(del_resp.status_code, 200)
+
+    def test_delete_curation_in_as_removes_it_with_one_delete_activity(self):
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        status, body = self.post_ld(load('curations/cur_p2.json'),
+                                    token='foo')
+        self.assertEqual(status, 201)
+        json_id = body['@id'].rsplit('/', 1)[-1]
+
+        del_resp = self._delete(json_id, token='foo')
+        self.assertEqual(del_resp.status_code, 200)
+
+        items = self.as_items()
+        deletes = [a for a in items if a['type'] == 'Delete']
+        self.assertEqual(len(deletes), 1)
+        self.assertEqual(deletes[0]['object']['@id'], body['@id'])
+
+    def test_delete_non_as_doc_with_other_docs_in_as_no_spurious_delete(self):
+        if not self.as_serve:
+            self.skipTest('Activity Stream not served in this config')
+        # a Curation goes into the AS
+        status, _ = self.post_ld(load('curations/cur_p2.json'), token='foo')
+        self.assertEqual(status, 201)
+
+        # a P3 Manifest is not AS-eligible; deleting it must not touch the AS
+        resp = self._post(json.dumps(load('iiif/manifest_p3.json')),
+                          'application/ld+json')
+        self.assertEqual(resp.status_code, 201)
+        json_id = self._id_from_location(resp)
+
+        del_resp = self._delete(json_id)
+        self.assertEqual(del_resp.status_code, 200)
+
+        items = self.as_items()
+        self.assertEqual([a for a in items if a['type'] == 'Delete'], [])
+
+    def test_patch_unlisted_on_p3_manifest_returns_200(self):
+        resp = self._post(json.dumps(load('iiif/manifest_p3.json')),
+                          'application/ld+json')
+        self.assertEqual(resp.status_code, 201)
+        json_id = self._id_from_location(resp)
+
+        patch_resp = self._patch_unlisted(json_id, True)
+        self.assertEqual(patch_resp.status_code, 200)
+        meta = patch_resp.get_json(force=True)
+        self.assertEqual(meta['unlisted'], True)
+
+        patch_resp = self._patch_unlisted(json_id, False)
+        self.assertEqual(patch_resp.status_code, 200)
+        meta = patch_resp.get_json(force=True)
+        self.assertEqual(meta['unlisted'], False)
+
+
 class P3Test(IiifTestBase):
 
     def test_post_p3_manifest_as_jsonld(self):

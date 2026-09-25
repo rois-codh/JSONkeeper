@@ -371,8 +371,19 @@ def patch_metadata(request, json_id):
 
     if 'unlisted' in json_dict and json_dict['unlisted'] in [True, False]:
         json_doc = get_JSON_doc_by_ID(json_id)
+        # Only documents that actually made it into the Activity Stream (i.e.
+        # JSON-LD documents that got a resolvable, rewritten @id) are
+        # AS-eligible. Plain JSON documents and JSON-LD documents whose type
+        # isn't @id-rewritten (e.g. a P3 Manifest, which uses `id` instead of
+        # `@id`) never generated a Create Activity in the first place, so
+        # toggling `unlisted` on them must not try to build one now.
+        as_eligible = False
+        if json_doc.is_json_ld:
+            stored_dict = json.loads(json_doc.json_string)
+            as_eligible = isinstance(stored_dict, dict) and bool(
+                stored_dict.get('@id'))
         if json_dict['unlisted'] == False:
-            if json_doc.unlisted == True:
+            if json_doc.unlisted == True and as_eligible:
                 # retrospectively set to public, need to create a Create
                 # Activity to make the document visible to crawlers
                 update_activity_stream_create(json_doc.json_string,
@@ -386,7 +397,7 @@ def patch_metadata(request, json_id):
                 #       against
             json_doc.unlisted = False
         elif json_dict['unlisted'] == True:
-            if json_doc.unlisted == False:
+            if json_doc.unlisted == False and as_eligible:
                 # retrospectively set to unlisted, need to create a Delete
                 # Activity and hope that crawlers believe us
                 update_activity_stream_delete(json_doc.json_string,
@@ -687,7 +698,19 @@ def handle_userdocs_request(request):
 
 def is_in_actstr(doc_id):
     """ Return true if a document with doc_id is in the Activity Stream.
+
+        doc_id is expected to be the (dereferenceable) @id of the document in
+        question. It is matched against Activities' object/origin @id by
+        comparing the last path segment (the JSON id), since that's what
+        Create's `object.@id` and Reference/Offer's `origin.@id` come down
+        to. Documents without a usable @id (doc_id falsy) can't be in the
+        Activity Stream, and Activities that don't carry the expected
+        object/origin @id are simply skipped instead of raising.
     """
+
+    if not doc_id:
+        return False
+    target_id = doc_id.rstrip('/').split('/')[-1]
 
     coll_json = get_actstr_collection()
     if coll_json:
@@ -699,11 +722,12 @@ def is_in_actstr(doc_id):
         for page in page_docs:
             json_obj = json.loads(page.json_string)
             for activity in json_obj.get('orderedItems', []):
+                ref_id = None
                 if activity.get('type') == 'Create':
-                    doc_id = activity.get('object').get('@id').split('/')[-1]
+                    ref_id = (activity.get('object') or {}).get('@id')
                 elif activity.get('type') in ['Reference', 'Offer']:
-                    doc_id = activity.get('origin').get('@id').split('/')[-1]
-                if doc_id == doc_id:
+                    ref_id = (activity.get('origin') or {}).get('@id')
+                if ref_id and ref_id.rstrip('/').split('/')[-1] == target_id:
                     return True
     return False
 

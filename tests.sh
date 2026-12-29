@@ -1,7 +1,7 @@
 #! /bin/sh
 
 # JSON-LD contexts needed by the test suite are served offline from
-# tests/contexts/ (see tests/offline_loader.py) -- no network access is
+# jsonkeeper/contexts/ (see tests/offline_loader.py) -- no network access is
 # required to run these tests.
 #
 # Note: test.py and test_iiif.py both run through `python -m pytest`. In
@@ -16,6 +16,6 @@
 
 set -e
 PY=${PY:-python3}
-JK_ID_REWRITE=0 JK_AS_SERVE=0 $PY -m pytest -q test.py test_iiif.py
-JK_ID_REWRITE=1 JK_AS_SERVE=0 $PY -m pytest -q test.py test_iiif.py
-JK_ID_REWRITE=1 JK_AS_SERVE=1 $PY -m pytest -q test.py test_iiif.py
+JK_ID_REWRITE=0 JK_AS_SERVE=0 $PY -m pytest -q test.py test_iiif.py test_security.py
+JK_ID_REWRITE=1 JK_AS_SERVE=0 $PY -m pytest -q test.py test_iiif.py test_security.py
+JK_ID_REWRITE=1 JK_AS_SERVE=1 $PY -m pytest -q test.py test_iiif.py test_security.py

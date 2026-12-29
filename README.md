@@ -28,6 +28,7 @@ environment | db\_uri | sqlite:///keep.db | a [SQLAlchemy database URI](http://d
 &zwnj;      | log\_file | /tmp/jk\_log.txt | file system path to the log file
 api         | api\_path | api | specifies the endpoint for API access<br>(e.g. `json` →  `http://ikeepjson.com/json` or `http://sirtetris.com/jsonkeeper/json`)
 &zwnj;      | userdocs\_added\_properties | `[]` | list of additional attributes that are returned by the /userdocs endpoint, if they are contained in a document
+&zwnj;      | max\_content\_length | 104857600 | maximum size of a request body in bytes; larger ones are answered with `413`
 &zwnj;      | garbage\_collection\_interval | -1 | garbage collection interval in seconds (value <=0 deactivates gargabe collection)
 &zwnj;      | garbage\_collection\_age | -1 | time in seconds that has to pass after the creation or last update of a document *without access restriction* in order for it to be considered garbage<br>documents with access restriction are never automatically deleted
 firebase | service\_account\_key\_file | `None` | can be set for Google Firebase integration ([details below](#access-tokens))
@@ -71,8 +72,8 @@ activity\_stream | collection\_endpoint | `None` | path under which an [Activity
         $ ./tests.sh
 
   the test suite (`tests.sh`) does not need internet access: JSON-LD contexts
-  used by the tests are served from local fixture files (see
-  `tests/offline_loader.py`).
+  used by the tests are served from the bundled copies in
+  `jsonkeeper/contexts/`.
 
 * the suite defaults to SQLite; to run it against PostgreSQL instead, set
   `JK_TEST_DB_URI` to a PostgreSQL URI, e.g.

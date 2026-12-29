@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 import json
 import re
 import uuid
@@ -117,15 +118,33 @@ def canonical_doc_url_variants(json_id):
 def expand_root_types(json_string):
     """ Expand json_string as JSON-LD and return its root element's @type as
         a list of full IRIs (mirrors the expansion handle_incoming_json_ld
-        performs on the way in). Returns [] if it can't be parsed/expanded.
+        performs on the way in). Raises if it can't be expanded, e.g. because
+        a context can't be retrieved.
     """
 
-    try:
-        root_elem = json.loads(json_string, object_pairs_hook=OrderedDict)
-        expanded = jsonld.expand(root_elem)
-        return expanded[0]['@type']
-    except Exception:
-        return []
+    root_elem = json.loads(json_string, object_pairs_hook=OrderedDict)
+    expanded = jsonld.expand(root_elem)
+    return expanded[0]['@type']
+
+
+def root_type(json_dict):
+    """ Type of a JSON-LD root element. (Contexts, like the one of IIIF
+        Presentation 3, can alias @type as type.)
+    """
+
+    return json_dict.get('@type') or json_dict.get('type')
+
+
+def describe_access_token(access_token):
+    """ Return a description of an access token that is fit for log files: it
+        shows which entries belong to the same token, but not the token.
+    """
+
+    if not access_token:
+        return 'none'
+    return '{}:sha256-{}'.format(
+        access_token.split(':', 1)[0],
+        hashlib.sha256(access_token.encode('utf-8')).hexdigest()[:12])
 
 
 def get_new_as_ordered_collection_page():
@@ -178,7 +197,7 @@ def update_activity_stream_create(json_string, json_id, root_elem_types):
         # Create
         json_dict = json.loads(json_string)
         create = ActivityBuilder.build_create({'@id': json_dict['@id'],
-                                               '@type': json_dict['@type']})
+                                               '@type': root_type(json_dict)})
         page.add(create)
     else:
         # Special hardcoded custom behaviour for Curations here :F
@@ -229,7 +248,7 @@ def update_activity_stream_update(json_string, json_id, root_elem_types):
     # Update
     json_dict = json.loads(json_string)
     update = ActivityBuilder.build_update({'@id': json_dict['@id'],
-                                           '@type': json_dict['@type']})
+                                           '@type': root_type(json_dict)})
     page.add(update)
 
     col.add(page)
@@ -267,7 +286,7 @@ def update_activity_stream_delete(json_string, json_id, object_ids=None):
     doc_ids = object_ids if object_ids else [json_dict['@id']]
     for doc_id in doc_ids:
         update = ActivityBuilder.build_delete({'@id': doc_id,
-                                               '@type': json_dict['@type']})
+                                               '@type': root_type(json_dict)})
         page.add(update)
 
     col.add(page)
@@ -393,7 +412,7 @@ def _write_json__request_independent(json_string, json_id, access_token,
     log('    is JSON-LD: {}'.format(is_json_ld))
     log('    received/has a dereferencable @id: {}'.format(id_change))
     log('    is unlisted: {}'.format(unlisted))
-    log('    access token: {}'.format(access_token))
+    log('    access token: {}'.format(describe_access_token(access_token)))
     if is_json_ld and \
             is_new_document and \
             id_change and \
@@ -458,7 +477,14 @@ def patch_metadata(request, json_id):
                 # we don't fake that with the configured AS types like
                 # before, since that forced every eligible document through
                 # the Curation code path regardless of its actual type.
-                real_types = expand_root_types(json_doc.json_string)
+                try:
+                    real_types = expand_root_types(json_doc.json_string)
+                except Exception as e:
+                    log('could not expand {}: {}: {}'.format(
+                        json_id, type(e).__name__, e))
+                    return abort(503, ('The document\'s JSON-LD context can cu'
+                                       'rrently not be resolved. The document '
+                                       'is still unlisted.'))
                 update_activity_stream_create(json_doc.json_string,
                                               json_doc.id, real_types)
             json_doc.unlisted = False
@@ -755,6 +781,8 @@ def handle_userdocs_request(request):
 
     ret = []
     token = get_access_token(request)
+    if token is False:
+        return abort(403, 'Firebase ID token could not be verified.')
     if token != '':
         docs = JSON_document.query.filter_by(access_token=token).all()
 

@@ -13,6 +13,8 @@ A flask web application for storing JSON documents; with some special functions 
 [Logo](#logo)  
 [Support](#support)
 
+JSONkeeper was originally developed at [IllDepence/JSONkeeper](https://github.com/IllDepence/JSONkeeper). Development continues in [this repository](https://github.com/rois-codh/JSONkeeper).
+
 ## Setup
 * create virtual environment (Python 3.12 required): `$ python3.12 -m venv venv`
 * activate virtual environment: `$ source venv/bin/activate`
@@ -151,7 +153,7 @@ If the [configuration](#config) contains a section
     rewrite_types = http://codh.rois.ac.jp/iiif/curation/1#Curation,
                     http://iiif.io/api/presentation/2#Range
 
-and a [POST](https://github.com/IllDepence/JSONkeeper/blob/master/README.md#create) request is issued with `Content-Type` set to `application/ld+json` *and* the request's content is a valid JSON-LD document whose [expanded](https://json-ld.org/spec/latest/json-ld-api/#expansion-algorithms) `@type` is listed in the configuration, *then* the document's [@id](https://json-ld.org/spec/latest/json-ld/#node-identifiers) is set to the URL where JSON­keeper will serve the document.
+and a [POST](https://github.com/rois-codh/JSONkeeper/blob/master/README.md#create) request is issued with `Content-Type` set to `application/ld+json` *and* the request's content is a valid JSON-LD document whose [expanded](https://json-ld.org/spec/latest/json-ld-api/#expansion-algorithms) `@type` is listed in the configuration, *then* the document's [@id](https://json-ld.org/spec/latest/json-ld/#node-identifiers) is set to the URL where JSON­keeper will serve the document.
 
 Special behaviour is defined for `http://codh.rois.ac.jp/iiif/curation/1#Curation`. `http://iiif.io/api/presentation/2#Range` nodes within the Curation also are assigned a dereferencable `@id`.
 

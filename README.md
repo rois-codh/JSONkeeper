@@ -13,8 +13,10 @@ A flask web application for storing JSON documents; with some special functions 
 [Logo](#logo)  
 [Support](#support)
 
+JSONkeeper was originally developed at [IllDepence/JSONkeeper](https://github.com/IllDepence/JSONkeeper). Development continues in [this repository](https://github.com/rois-codh/JSONkeeper).
+
 ## Setup
-* create virtual environment: `$ python3 -m venv venv`
+* create virtual environment (Python 3.12 required): `$ python3.12 -m venv venv`
 * activate virtual environment: `$ source venv/bin/activate`
 * ensure up to date pip version: `pip install --upgrade pip`
 * install requirements: `$ pip install -r requirements.txt`
@@ -23,11 +25,12 @@ A flask web application for storing JSON documents; with some special functions 
 ## Config
 section | key | default | explanation
 ------- | --- | ------- | -----------
-environment | db\_uri | sqlite:///keep.db | a [SQLAlchemy database URI](http://docs.sqlalchemy.org/en/latest/core/engines.html#database-urls)
+environment | db\_uri | sqlite:///keep.db | a [SQLAlchemy database URI](http://docs.sqlalchemy.org/en/latest/core/engines.html#database-urls). Better use an absolute path for SQLite (`sqlite:////path/to/keep.db`), as relative ones refer to the folder `instance`. SQLite and PostgreSQL are supported (`postgresql+psycopg2://user:pass@host:5432/jsonkeeper`; this driver is included; name it explicitly, as SQLAlchemy 2.1 uses a different one for plain `postgresql://`). On PostgreSQL, timestamps in `/status` and `/userdocs` include a UTC offset. For existing PostgreSQL databases created before this version, widen the `access_token` column:<br>`ALTER TABLE "JSON_document" ALTER COLUMN access_token TYPE text;`<br>(the table name must be double-quoted: PostgreSQL is case-sensitive for quoted identifiers, and the table was created as `JSON_document` by Flask-SQLAlchemy 2.x)
 &zwnj;      | server\_url | http://localhost:5000 | server URL beginning with the schema and ending with the TLD or port, without any path<br>(e.g. `http://ikeepjson.com` but not `http://sirtetris.com/jsonkeeper`)
 &zwnj;      | log\_file | /tmp/jk\_log.txt | file system path to the log file
 api         | api\_path | api | specifies the endpoint for API access<br>(e.g. `json` →  `http://ikeepjson.com/json` or `http://sirtetris.com/jsonkeeper/json`)
 &zwnj;      | userdocs\_added\_properties | `[]` | list of additional attributes that are returned by the /userdocs endpoint, if they are contained in a document
+&zwnj;      | max\_content\_length | 104857600 | maximum size of a request body in bytes; larger ones are answered with `413`
 &zwnj;      | garbage\_collection\_interval | -1 | garbage collection interval in seconds (value <=0 deactivates gargabe collection)
 &zwnj;      | garbage\_collection\_age | -1 | time in seconds that has to pass after the creation or last update of a document *without access restriction* in order for it to be considered garbage<br>documents with access restriction are never automatically deleted
 firebase | service\_account\_key\_file | `None` | can be set for Google Firebase integration ([details below](#access-tokens))
@@ -65,9 +68,21 @@ activity\_stream | collection\_endpoint | `None` | path under which an [Activity
 ## Test
 * if you make changes to the code, basic testing can be done with
 
-        $ flake8 *.py jsonkeeper/*.py util/*.py
         $ source venv/bin/activate
+        $ pip install -r requirements-dev.txt
+        $ flake8 *.py jsonkeeper/*.py util/*.py
         $ ./tests.sh
+
+  the test suite (`tests.sh`) does not need internet access: JSON-LD contexts
+  used by the tests are served from the bundled copies in
+  `jsonkeeper/contexts/`.
+
+* the suite defaults to SQLite; to run it against PostgreSQL instead, set
+  `JK_TEST_DB_URI` to a PostgreSQL URI, e.g.
+  `$ JK_TEST_DB_URI=postgresql+psycopg2://user:pass@localhost:5432/jsonkeeper_test ./tests.sh`
+  (the target database's `public` schema is dropped and recreated before
+  each test; the suite refuses to run unless the database name ends with
+  `_test`)
 
 ## Usage examples
 ### Create
@@ -138,9 +153,11 @@ If the [configuration](#config) contains a section
     rewrite_types = http://codh.rois.ac.jp/iiif/curation/1#Curation,
                     http://iiif.io/api/presentation/2#Range
 
-and a [POST](https://github.com/IllDepence/JSONkeeper/blob/master/README.md#create) request is issued with `Content-Type` set to `application/ld+json` *and* the request's content is a valid JSON-LD document whose [expanded](https://json-ld.org/spec/latest/json-ld-api/#expansion-algorithms) `@type` is listed in the configuration, *then* the document's [@id](https://json-ld.org/spec/latest/json-ld/#node-identifiers) is set to the URL where JSON­keeper will serve the document.
+and a [POST](https://github.com/rois-codh/JSONkeeper/blob/master/README.md#create) request is issued with `Content-Type` set to `application/ld+json` *and* the request's content is a valid JSON-LD document whose [expanded](https://json-ld.org/spec/latest/json-ld-api/#expansion-algorithms) `@type` is listed in the configuration, *then* the document's [@id](https://json-ld.org/spec/latest/json-ld/#node-identifiers) is set to the URL where JSON­keeper will serve the document.
 
 Special behaviour is defined for `http://codh.rois.ac.jp/iiif/curation/1#Curation`. `http://iiif.io/api/presentation/2#Range` nodes within the Curation also are assigned a dereferencable `@id`.
+
+JSON-LD 1.1 documents such as IIIF Presentation 3 Manifests are accepted. Curations may reference P3 Manifests; `within` may use `@id`/`@type` or `id`/`type`.
 
 ## Activity Stream
 JSON­keeper can be configured to serve an [Activity Stream](https://www.w3.org/TR/activitystreams-core/) that implements the [IIIF Change Discovery API 0.1](https://iiif.io/api/discovery/0.1/) at [conformance level 2](https://iiif.io/api/discovery/0.1/#level-2-complete-change-list). This means a complete change list for respective JSON-LD documents is generated, allowing other applications to stay in sync with JSON­keeper in an effective manner.

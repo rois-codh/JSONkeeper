@@ -1,0 +1,13 @@
+{
+    "@context":[{
+	"sc":"http://iiif.io/api/presentation/2#",
+	"cs":"http://codh.rois.ac.jp/iiif/cursor/1#",
+	"cr":"http://codh.rois.ac.jp/iiif/curation/1#",
+	"tl":"http://codh.rois.ac.jp/iiif/timeline/1#",
+	"selections": {
+	    "@type":"@id",
+	    "@id":"sc:hasRanges",
+	    "@container": "@list"
+	}
+    }]
+}

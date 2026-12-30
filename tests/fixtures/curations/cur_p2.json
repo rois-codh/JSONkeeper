@@ -1,0 +1,13 @@
+{
+  "@context": ["http://iiif.io/api/presentation/2/context.json", "http://codh.rois.ac.jp/iiif/curation/1/context.json"],
+  "@id": "https://example.org/jk/api/cur-p2", "@type": "cr:Curation", "label": "Curation referencing P2",
+  "metadata": [{"label": "テーマ", "value": "花"}],
+  "selections": [{
+    "@id": "https://example.org/jk/api/cur-p2/range1", "@type": "sc:Range", "label": "Manual curation",
+    "members": [
+      {"@id": "https://example.org/iiif/p2/canvas/1#xywh=100,200,300,400", "@type": "sc:Canvas", "label": "face crop", "metadata": [{"label": "tag", "value": "face"}]},
+      {"@id": "https://example.org/iiif/p2/canvas/2#xywh=0,0,500,500", "@type": "sc:Canvas", "label": "hand crop", "metadata": [{"label": "tag", "value": "hand"}]}
+    ],
+    "within": {"@id": "https://example.org/iiif/p2/manifest.json", "@type": "sc:Manifest", "label": "Test Manifest P2"}
+  }]
+}

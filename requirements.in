@@ -1,0 +1,9 @@
+flask>=3.1
+flask-sqlalchemy>=3.1
+sqlalchemy>=2.0
+pyld>=2.0.4
+firebase-admin>=7.1
+apscheduler>=3.11,<4
+python-dateutil
+requests>=2.32
+psycopg2-binary>=2.9.10

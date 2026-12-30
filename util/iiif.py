@@ -4,6 +4,16 @@
 import json
 from collections import OrderedDict
 
+MANIFEST_TYPES = ('sc:Manifest', 'Manifest')
+
+
+def _id_of(dic):
+    return dic.get('@id') or dic.get('id')
+
+
+def _type_of(dic):
+    return dic.get('@type') or dic.get('type')
+
 
 class Curation():
     """ Very simple container for Curation documents (in the form of a
@@ -65,7 +75,13 @@ class Curation():
                     if type(can) == str:
                         cnvss.append((man_id, can))
                     else:
-                        cnvss.append((man_id, can['@id']))
+                        can_id = _id_of(can)
+                        if can_id:
+                            cnvss.append((man_id, can_id))
+                        else:
+                            print(('WARNING: Skipping a Curation member witho'
+                                   'ut an id/@id.\n>>> {}'
+                                   '').format(json.dumps(can)))
         return cnvss
 
     def get_range_summary(self):
@@ -93,18 +109,17 @@ class Curation():
                 dic['man'] = w
             elif type(w) == list:
                 for itm in w:
-                    if (type(itm) == dict or type(itm) == OrderedDict) and \
-                       '@type' in itm.keys() and \
-                       itm['@type'] == 'sc:Manifest':
+                    if isinstance(itm, dict) and \
+                       _type_of(itm) in MANIFEST_TYPES:
                         # definitely links to a Manifest, done
-                        dic['man'] = itm['@id']
+                        dic['man'] = _id_of(itm)
                         break
                     elif type(itm) == str:
                         # may link to a Manifest; save it and keep looking
                         dic['man'] = itm
-                    elif type(itm) == dict or type(itm) == OrderedDict:
+                    elif isinstance(itm, dict):
                         # may link to a Manifest; save it and keep looking
-                        dic['man'] = itm['@id']
+                        dic['man'] = _id_of(itm)
                     else:
                         print(('WARNING: Can\'t parse a Range\'s within value '
                                '(list item).\n>>> {}'.format(json.dumps(itm))))
@@ -128,16 +143,14 @@ class Curation():
                   from a @context and checking.
         """
 
-        if '@type' in dic.keys():
-            if dic['@type'] == 'sc:Manifest':
-                return dic['@id']
-            else:
-                print(('WARNING: Expected a sc:Manifest but got something diff'
-                       'erent.'))
-                return None
-        else:
-            print('WARNING: Making assumptions about classes.')
-            return dic['@id']
+        if _type_of(dic):
+            if _type_of(dic) in MANIFEST_TYPES:
+                return _id_of(dic)
+            print(('WARNING: Expected a Manifest but got something diff'
+                   'erent.'))
+            return None
+        print('WARNING: Making assumptions about classes.')
+        return _id_of(dic)
 
     def get_nth_range(self, n):
         """ Return the nth Range accross all selections or False if there is no

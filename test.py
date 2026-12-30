@@ -35,6 +35,8 @@ class JkTestCase(unittest.TestCase):
             Read environment variables if set.
         """
 
+        from tests.db import reset_db
+        reset_db(os.environ.get('JK_TEST_DB_URI'))
         self.id_rewrite = True
         self.as_serve = True
         if os.environ.get('JK_ID_REWRITE'):
@@ -43,6 +45,8 @@ class JkTestCase(unittest.TestCase):
             self.as_serve = bool(int(os.environ.get('JK_AS_SERVE')))
         app = create_app(id_rewrite=self.id_rewrite, as_serve=self.as_serve)
         self.app = app
+        from tests.offline_loader import install
+        install()
         # ↓ Temporary "fix" for https://github.com/pallets/flask/issues/2549
         self.app.config['JSONIFY_PRETTYPRINT_REGULAR'] = False
         self.tc = app.test_client()
@@ -51,7 +55,8 @@ class JkTestCase(unittest.TestCase):
         """ Remove tmp directory set up for JSON storage.
         """
 
-        pass
+        from tests.db import dispose
+        dispose(self.app)
 
     def test_info_page_JSON(self):
         """ Test info page when client accepts application/json.

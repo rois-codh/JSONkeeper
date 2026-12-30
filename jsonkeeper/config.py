@@ -66,6 +66,12 @@ class Cfg():
     def api_path(self):
         return self.cfg['api_path']
 
+    def max_content_length(self):
+        """ Maximum size of a request body in bytes.
+        """
+
+        return self.cfg['max_content_length']
+
     def use_frbs(self):
         return self.cfg['use_firebase']
 
@@ -136,6 +142,7 @@ class Cfg():
         cfg['server_url'] = 'http://localhost:5000'
         cfg['log_file'] = self._default_log_file()
         cfg['api_path'] = 'api'
+        cfg['max_content_length'] = 100 * 1024 * 1024
         cfg['use_firebase'] = False
         cfg['firebase_service_account_key_file'] = None
         cfg['use_id_rewrite'] = False
@@ -149,10 +156,11 @@ class Cfg():
 
     def set_debug_config(self, id_rewrite, as_serve):
         cfg = {}
-        cfg['db_uri'] = 'sqlite://'
+        cfg['db_uri'] = os.environ.get('JK_TEST_DB_URI', 'sqlite://')
         cfg['server_url'] = 'http://localhost:5000'
         cfg['log_file'] = self._default_log_file()
         cfg['api_path'] = 'api'
+        cfg['max_content_length'] = 100 * 1024 * 1024
         cfg['use_firebase'] = False                         # maybe change
         cfg['firebase_service_account_key_file'] = None     # at some point
         cfg['userdocs_extra'] = []
@@ -203,6 +211,13 @@ class Cfg():
                 uap = cp['api'].get('userdocs_added_properties')
                 uap_list = [p.strip() for p in uap.split(',') if len(p) > 0]
                 cfg['userdocs_extra'] = uap_list
+            if cp['api'].get('max_content_length'):
+                try:
+                    cfg['max_content_length'] = int(
+                                        cp['api'].get('max_content_length'))
+                except ValueError:
+                    fails.append(('max content length in api section must be '
+                                  'an integer'))
             valid_garbage = True
             if cp['api'].get('garbage_collection_interval'):
                 valid_garbage = not valid_garbage
@@ -227,6 +242,7 @@ class Cfg():
             # valid_garbage wouldn't work as nicely in a loop
             for (key, val) in cp.items('api'):
                 if key not in ['api_path',
+                               'max_content_length',
                                'userdocs_added_properties',
                                'garbage_collection_interval',
                                'garbage_collection_age']:

@@ -1,0 +1,24 @@
+{
+  "@context": "http://iiif.io/api/presentation/3/context.json",
+  "id": "https://example.org/iiif/p3/manifest.json",
+  "type": "Manifest",
+  "label": {"ja": ["テスト資料"], "en": ["Test Manifest P3"]},
+  "items": [
+    {"id": "https://example.org/iiif/p3/canvas/1", "type": "Canvas", "label": {"none": ["p. 1"]}, "width": 2000, "height": 3000,
+     "items": [{"id": "https://example.org/iiif/p3/canvas/1/page", "type": "AnnotationPage", "items": [
+       {"id": "https://example.org/iiif/p3/canvas/1/page/anno", "type": "Annotation", "motivation": "painting", "target": "https://example.org/iiif/p3/canvas/1",
+        "body": {"id": "https://example.org/iiif/image3/img1/full/max/0/default.jpg", "type": "Image", "format": "image/jpeg", "width": 2000, "height": 3000,
+          "service": [{"id": "https://example.org/iiif/image3/img1", "type": "ImageService3", "profile": "level2"}]}}]}]},
+    {"id": "https://example.org/iiif/p3/canvas/2", "type": "Canvas", "label": {"none": ["p. 2"]}, "width": 2000, "height": 3000,
+     "thumbnail": [{"id": "https://example.org/iiif/p3/thumbs/2.jpg", "type": "Image", "format": "image/jpeg"}],
+     "items": [{"id": "https://example.org/iiif/p3/canvas/2/page", "type": "AnnotationPage", "items": [
+       {"id": "https://example.org/iiif/p3/canvas/2/page/anno", "type": "Annotation", "motivation": "painting", "target": "https://example.org/iiif/p3/canvas/2",
+        "body": {"id": "https://example.org/iiif/image3/img2/full/max/0/default.jpg", "type": "Image", "format": "image/jpeg",
+          "service": [{"id": "https://example.org/iiif/image3/img2", "type": "ImageService3", "profile": "level0"}]}}]}]},
+    {"id": "https://example.org/iiif/p3/canvas/3", "type": "Canvas", "label": {"en": ["p. 3"]}, "width": 2000, "height": 3000,
+     "items": [{"id": "https://example.org/iiif/p3/canvas/3/page", "type": "AnnotationPage", "items": [
+       {"id": "https://example.org/iiif/p3/canvas/3/page/anno", "type": "Annotation", "motivation": "painting", "target": "https://example.org/iiif/p3/canvas/3",
+        "body": {"id": "https://example.org/iiif/image3/img3/full/max/0/default.jpg", "type": "Image", "format": "image/jpeg",
+          "service": [{"id": "https://example.org/iiif/image3/img3", "type": "ImageService3", "profile": "level2"}]}}]}]}
+  ]
+}

@@ -11,12 +11,13 @@ from pyld import jsonld
 from werkzeug.exceptions import default_exceptions, HTTPException
 from werkzeug.routing import BaseConverter
 from jsonkeeper.config import Cfg
+from jsonkeeper.contexts import document_loader
 from jsonkeeper.subroutines import add_CORS_headers, collect_garbage, log
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
 
-__version__ = '1.0.0'
+__version__ = '2.0.0'
 
 
 def create_app(**kwargs):
@@ -52,12 +53,14 @@ def create_app(**kwargs):
             log('NOT using Firebase')
         app.config['SQLALCHEMY_DATABASE_URI'] = app.cfg.db_uri()
         app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+        app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True}
+        app.config['MAX_CONTENT_LENGTH'] = app.cfg.max_content_length()
 
         from jsonkeeper.models import db
         db.init_app(app)
         db.create_all()
 
-        jsonld.set_document_loader(jsonld.requests_document_loader(timeout=7))
+        jsonld.set_document_loader(document_loader())
 
         for code in default_exceptions.keys():
             """ Make app return exceptions in JSON form. Also add CORS headers.
